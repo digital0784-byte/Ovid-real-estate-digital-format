@@ -13,6 +13,7 @@ import { createBiometricConnectorRouter } from "./src/server/biometricConnectorR
 import { createWarehouseStoreRouter } from "./src/server/warehouseStoreRouter";
 import { createProcurementRouter } from "./src/server/procurementRouter";
 import { fetchUserProfileWithIdToken } from "./src/server/firestoreUserLookup";
+import { FINANCE_ERP_ROLES } from "./src/config/financeAccess";
 let firebaseConfigJson: any = {};
 try {
   const configPath = path.resolve(process.cwd(), "firebase-applet-config.json");
@@ -732,6 +733,14 @@ Return a JSON object matching this schema exactly. Do NOT return markdown or wra
   // AI Financial Analysis & Fraud Detection Endpoint
   app.post("/api/finance/ai-analysis", verifyAppCheck, requireAuth, requireActiveUser, aiRateLimit, async (req, res) => {
     try {
+      const actorRole = String((req as any).userProfile?.role || "");
+      if (!FINANCE_ERP_ROLES.has(actorRole)) {
+        return res.status(403).json({
+          success: false,
+          error: "forbidden_role",
+          message: "Finance ERP Hub API is restricted to Finance Manager, Director, and Office Manager."
+        });
+      }
       const { budgetData, expenseData, payrollData, procurementData, assetData, projectsData } = req.body;
       const ai = getGeminiClient();
 

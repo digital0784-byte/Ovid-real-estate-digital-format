@@ -1,4 +1,6 @@
 import { EnterpriseNotification, NotificationCategory, NotificationPriority, NotificationStatus, UserRole } from "../types";
+import { financeErpAllowedRoles } from "../config/financeAccess";
+import { isTemporarilyDisabled } from "../config/features";
 
 const STORAGE_KEY_NOTIFICATIONS = "buildsync_enterprise_notifications";
 const STORAGE_KEY_SETTINGS = "buildsync_notification_settings";
@@ -1387,6 +1389,14 @@ export class NotificationService {
     if (!notif || !userCtx) return false;
     const canonicalUserRole = normalizeNotificationRole(userCtx.role);
     if (!canonicalUserRole || canonicalUserRole === "Pending") {
+      return false;
+    }
+
+    if (notif.actionTab === "financeErp" && !financeErpAllowedRoles.includes(canonicalUserRole as UserRole)) {
+      return false;
+    }
+
+    if (notif.actionTab && isTemporarilyDisabled(String(notif.actionTab))) {
       return false;
     }
 

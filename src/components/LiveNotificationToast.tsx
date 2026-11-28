@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import { EnterpriseNotification } from "../types";
 import { NotificationService } from "../services/notificationService";
+import { canAccessFinanceErp } from "../config/financeAccess";
+import { isTemporarilyDisabled } from "../config/features";
 
 interface LiveNotificationToastProps {
   onNavigateToTab?: (tab: string) => void;
@@ -116,9 +118,16 @@ export const LiveNotificationToast: React.FC<LiveNotificationToastProps> = ({
 
   const style = getPriorityStyle(activeNotification.priority);
 
+  const canOpenActionTab = Boolean(
+    activeNotification.actionTab &&
+      onNavigateToTab &&
+      !isTemporarilyDisabled(activeNotification.actionTab) &&
+      (activeNotification.actionTab !== "financeErp" || canAccessFinanceErp(currentUserRole))
+  );
+
   const handleAction = () => {
     NotificationService.markAsRead(activeNotification.id, currentUserRole, currentUserId);
-    if (activeNotification.actionTab && onNavigateToTab) {
+    if (canOpenActionTab && activeNotification.actionTab && onNavigateToTab) {
       onNavigateToTab(activeNotification.actionTab);
     }
     setActiveNotification(null);
@@ -211,14 +220,16 @@ export const LiveNotificationToast: React.FC<LiveNotificationToastProps> = ({
             {isAmharic ? "መረጃው በቅጽበት ተመዝግቧል" : "Received via live cloud push"}
           </span>
           <div className="flex items-center space-x-2">
-            <button
-              id="btn-toast-view-action"
-              onClick={handleAction}
-              className="px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-950 rounded-xl transition-all shadow-md flex items-center space-x-1"
-            >
-              <span>{isAmharic ? "ተመልከት / ክፈት" : "Open Module"}</span>
-              <ExternalLink className="w-3 h-3 ml-1" />
-            </button>
+            {canOpenActionTab && (
+              <button
+                id="btn-toast-view-action"
+                onClick={handleAction}
+                className="px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-950 rounded-xl transition-all shadow-md flex items-center space-x-1"
+              >
+                <span>{isAmharic ? "ተመልከት / ክፈት" : "Open Module"}</span>
+                <ExternalLink className="w-3 h-3 ml-1" />
+              </button>
+            )}
           </div>
         </div>
 

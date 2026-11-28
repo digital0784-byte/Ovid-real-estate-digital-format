@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { EnterpriseNotification, UserRole, NotificationPriority, NotificationStatus } from "../types";
 import { NotificationService, adaptToEnterpriseNotification } from "../services/notificationService";
+import { canAccessFinanceErp } from "../config/financeAccess";
+import { isTemporarilyDisabled } from "../config/features";
 
 interface NotificationBellDropdownProps {
   currentUserRole: UserRole | string;
@@ -199,10 +201,17 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
     }
   };
 
+  const canNavigateToActionTab = (tab?: string) => {
+    if (!tab) return false;
+    if (isTemporarilyDisabled(tab)) return false;
+    if (tab === "financeErp" && !canAccessFinanceErp(currentUserRole)) return false;
+    return true;
+  };
+
   const handleActionClick = (notif: EnterpriseNotification) => {
     NotificationService.markAsRead(notif.id, String(currentUserRole), currentUserId);
     if (onMarkAsRead) onMarkAsRead(notif.id);
-    if (notif.actionTab && onNavigateToTab) {
+    if (notif.actionTab && onNavigateToTab && canNavigateToActionTab(notif.actionTab)) {
       onNavigateToTab(notif.actionTab);
       setIsOpen(false);
     }
@@ -480,7 +489,7 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
                             <Clock className="w-3 h-3" />
                           </button>
 
-                          {notif.actionTab && (
+                          {canNavigateToActionTab(notif.actionTab) && (
                             <button
                               onClick={() => handleActionClick(notif)}
                               className="px-2 py-0.5 bg-amber-500 hover:bg-amber-600 text-white font-semibold rounded text-[10px] flex items-center space-x-1 transition-colors"

@@ -109,7 +109,6 @@ export const KIND_META: Record<DashboardKind, DashboardKindMeta> = {
       "hrmBiometricMapping",
       "workerProfiles",
       "attendance",
-      "financeErp",
       "admin",
     ],
   },

@@ -11,6 +11,18 @@ export const SIMULATION_ONLY_TABS: ReadonlySet<string> = new Set([
   "surveying",
 ]);
 
+// To re-open a module, delete its id from this set.
+export const TEMPORARILY_DISABLED_TABS: ReadonlySet<string> = new Set([
+  "projectDocs",
+  "cadDrawing",
+  "siteLayout",
+  "subcontractorPortal",
+  "planning",
+  "aiInspection",
+]);
+
+export const isTemporarilyDisabled = (tab: string): boolean => TEMPORARILY_DISABLED_TABS.has(tab);
+
 export function blockedAsSimulation(
   label?: string,
   enabled: boolean = SIMULATIONS_ENABLED

@@ -5,7 +5,8 @@ import { auth, db, isFirebaseReady, handleFirestoreError, OperationType, getDocW
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import { QRCodeSVG } from "qrcode.react";
-import { SIMULATIONS_ENABLED, SIMULATION_ONLY_TABS } from "./config/features";
+import { SIMULATIONS_ENABLED, SIMULATION_ONLY_TABS, isTemporarilyDisabled } from "./config/features";
+import { financeErpAllowedRoles } from "./config/financeAccess";
 import {
   resolveUserRole,
   isSensitiveRole,
@@ -772,9 +773,11 @@ export default function App() {
   };
 
   const rawAllTabs = ["dashboard", "taskManagement", "firestoreExplorer", "notificationCenter", "customInputHub", "workerProfiles", "enterpriseErp", "procurementWorkflow", "financeErp", "hrmEnterprise", "hrmBiometricMapping", "attendance", "biometricBoard", "fingerprintBoard", "biometricKiosk", "planning", "progress", "performance", "safetyQuality", "predictions", "admin", "auditLog", "aiInspection", "headOfficeSync", "siteLayout", "cadDrawing", "projectDocs", "surveying", "formworkManagement", "panelTraceability", "securitySettings", "mobileApps", "launchReadiness", "subcontractorPortal", "siteStoreMovement", "warehouseSiteStore", "storeOwnerApp"];
-  const allTabs = SIMULATIONS_ENABLED
-    ? rawAllTabs
-    : rawAllTabs.filter((tab) => !SIMULATION_ONLY_TABS.has(tab));
+  const allTabs = (
+    SIMULATIONS_ENABLED
+      ? rawAllTabs
+      : rawAllTabs.filter((tab) => !SIMULATION_ONLY_TABS.has(tab))
+  ).filter((tab) => !isTemporarilyDisabled(tab));
 
   // Aluminum Formwork Management System is strictly controlled ONLY by Warehouse Manager App, Head Office Manager App, and Admin App
   const formworkAllowedRoles: UserRole[] = [
@@ -783,15 +786,15 @@ export default function App() {
     UserRole.WAREHOUSE_MANAGER
   ];
 
-  const tabPermissions: Record<UserRole, string[]> = {
-    [UserRole.SUPER_ADMIN]: allTabs,
+  const rawTabPermissions: Record<UserRole, string[]> = {
+    [UserRole.SUPER_ADMIN]: allTabs.filter(t => t !== "financeErp"),
     [UserRole.SYSTEM_OPERATOR]: ["dashboard", "taskManagement", "firestoreExplorer", "auditLog", "securitySettings", "notificationCenter", "customInputHub", "headOfficeSync", "mobileApps", "launchReadiness", "predictions", "biometricBoard", "fingerprintBoard", "biometricKiosk", "siteLayout", "cadDrawing", "projectDocs", "panelTraceability", "siteStoreMovement"],
-    [UserRole.HEAD_OFFICE]: allTabs,
+    [UserRole.HEAD_OFFICE]: allTabs.filter(t => t !== "financeErp"),
     [UserRole.DIRECTOR]: allTabs.filter(t => t !== "formworkManagement"),
     [UserRole.OFFICE_AND_TECHNICAL_ENGINEERING]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "warehouseSiteStore", "panelTraceability", "siteStoreMovement", "workerProfiles", "attendance", "planning", "progress", "performance", "safetyQuality", "aiInspection", "predictions", "siteLayout", "cadDrawing", "projectDocs", "surveying", "subcontractorPortal", "auditLog", "securitySettings", "mobileApps"],
-    [UserRole.OFFICE_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "warehouseSiteStore", "workerProfiles", "attendance", "projectDocs", "auditLog", "securitySettings", "mobileApps"],
+    [UserRole.OFFICE_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "financeErp", "hrmEnterprise", "hrmBiometricMapping", "warehouseSiteStore", "workerProfiles", "attendance", "projectDocs", "auditLog", "securitySettings", "mobileApps"],
     [UserRole.OPERATION_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "enterpriseErp", "procurementWorkflow", "warehouseSiteStore", "workerProfiles", "attendance", "planning", "progress", "performance", "safetyQuality", "projectDocs", "subcontractorPortal", "auditLog", "securitySettings", "mobileApps"],
-    [UserRole.PROJECT_MANAGER]: allTabs.filter(t => t !== "formworkManagement" && t !== "storeOwnerApp"),
+    [UserRole.PROJECT_MANAGER]: allTabs.filter(t => t !== "formworkManagement" && t !== "storeOwnerApp" && t !== "financeErp"),
     [UserRole.SITE_ENGINEER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmBiometricMapping", "panelTraceability", "siteStoreMovement", "planning", "progress", "safetyQuality", "aiInspection", "predictions", "siteLayout", "cadDrawing", "projectDocs", "surveying", "subcontractorPortal", "securitySettings", "mobileApps"],
     [UserRole.SUPERVISOR]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "panelTraceability", "siteStoreMovement", "workerProfiles", "planning", "progress", "performance", "safetyQuality", "aiInspection", "siteLayout", "cadDrawing", "projectDocs", "surveying", "subcontractorPortal", "securitySettings", "mobileApps"],
     [UserRole.TIME_KEEPER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "workerProfiles", "attendance", "biometricBoard", "fingerprintBoard", "biometricKiosk", "performance", "progress", "securitySettings", "mobileApps"],
@@ -805,22 +808,39 @@ export default function App() {
     [UserRole.GATE_SECURITY_OFFICER]: ["warehouseSiteStore", "notificationCenter", "securitySettings"],
     [UserRole.EMPLOYEE]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "workerProfiles", "attendance", "progress", "siteLayout", "securitySettings", "mobileApps"],
     [UserRole.WORKER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "workerProfiles", "attendance", "progress", "siteLayout", "securitySettings", "mobileApps"],
-    [UserRole.HR]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "workerProfiles", "attendance", "biometricBoard", "fingerprintBoard", "performance", "financeErp", "admin", "auditLog", "securitySettings", "mobileApps", "launchReadiness"],
-    [UserRole.HR_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "workerProfiles", "attendance", "biometricBoard", "fingerprintBoard", "performance", "financeErp", "admin", "auditLog", "securitySettings", "mobileApps", "launchReadiness"],
+    [UserRole.HR]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "workerProfiles", "attendance", "biometricBoard", "fingerprintBoard", "performance", "admin", "auditLog", "securitySettings", "mobileApps", "launchReadiness"],
+    [UserRole.HR_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "workerProfiles", "attendance", "biometricBoard", "fingerprintBoard", "performance", "admin", "auditLog", "securitySettings", "mobileApps", "launchReadiness"],
     [UserRole.FINANCE_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "financeErp", "hrmEnterprise", "enterpriseErp", "procurementWorkflow", "warehouseSiteStore", "siteStoreMovement", "workerProfiles", "attendance", "auditLog", "subcontractorPortal", "headOfficeSync", "securitySettings", "mobileApps"],
-    [UserRole.ACCOUNTANT]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "financeErp", "enterpriseErp", "auditLog", "securitySettings", "mobileApps"],
+    [UserRole.ACCOUNTANT]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "enterpriseErp", "auditLog", "securitySettings", "mobileApps"],
     [UserRole.SECTION_HEAD]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "warehouseSiteStore", "panelTraceability", "siteStoreMovement", "workerProfiles", "attendance", "planning", "progress", "performance", "safetyQuality", "siteLayout", "projectDocs", "subcontractorPortal", "securitySettings", "mobileApps"],
     [UserRole.SURVEYOR]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "siteLayout", "cadDrawing", "projectDocs", "surveying", "securitySettings", "mobileApps"],
     [UserRole.HSE_OFFICER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "safetyQuality", "aiInspection", "workerProfiles", "attendance", "projectDocs", "securitySettings", "mobileApps"],
     [UserRole.DRIVER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "attendance", "securitySettings", "mobileApps"],
-    [UserRole.AUDITOR]: ["dashboard", "taskManagement", "firestoreExplorer", "notificationCenter", "customInputHub", "warehouseSiteStore", "panelTraceability", "financeErp", "hrmEnterprise", "enterpriseErp", "procurementWorkflow", "siteStoreMovement", "auditLog", "workerProfiles", "attendance", "projectDocs", "securitySettings", "mobileApps"],
+    [UserRole.AUDITOR]: ["dashboard", "taskManagement", "firestoreExplorer", "notificationCenter", "customInputHub", "warehouseSiteStore", "panelTraceability", "hrmEnterprise", "enterpriseErp", "procurementWorkflow", "siteStoreMovement", "auditLog", "workerProfiles", "attendance", "projectDocs", "securitySettings", "mobileApps"],
     [UserRole.PROCUREMENT_OFFICER]: ["dashboard", "taskManagement", "notificationCenter", "procurementWorkflow", "enterpriseErp", "warehouseSiteStore", "auditLog", "securitySettings", "mobileApps"],
     [UserRole.EVALUATION_COMMITTEE]: ["dashboard", "taskManagement", "notificationCenter", "procurementWorkflow", "enterpriseErp", "auditLog", "securitySettings", "mobileApps"]
   };
 
+  const tabPermissions: Record<UserRole, string[]> = Object.fromEntries(
+    Object.entries(rawTabPermissions).map(([role, tabs]) => [
+      role,
+      tabs.filter(
+        (tab) =>
+          !isTemporarilyDisabled(tab) &&
+          (tab !== "financeErp" || financeErpAllowedRoles.includes(role as UserRole))
+      ),
+    ])
+  ) as Record<UserRole, string[]>;
+
   const hasAccess = (tab: string): boolean => {
+    if (isTemporarilyDisabled(tab)) {
+      return false;
+    }
     if (!SIMULATIONS_ENABLED && SIMULATION_ONLY_TABS.has(tab)) {
       return false;
+    }
+    if (tab === "financeErp") {
+      return financeErpAllowedRoles.includes(currentUserRole);
     }
     if (tab === "formworkManagement") {
       return formworkAllowedRoles.includes(currentUserRole);
@@ -872,10 +892,13 @@ export default function App() {
       setDeniedRouteBanner({
         attemptedRoute: `/${activeTab}`,
         redirectedTo: `/${fallback}`,
-        reason:
-          currentUserRole === UserRole.WAREHOUSE_MANAGER && activeTab === "storeOwnerApp"
-            ? "Access Denied — Warehouse Manager cannot access Store Owner App."
-            : `Access Denied — Your role (${currentUserRole}) is not authorized for this module.`
+        reason: isTemporarilyDisabled(activeTab)
+          ? `Module Temporarily Closed — ${getTabTitle(activeTab, false)} is currently closed for all roles.`
+          : currentUserRole === UserRole.WAREHOUSE_MANAGER && activeTab === "storeOwnerApp"
+          ? "Access Denied — Warehouse Manager cannot access Store Owner App."
+          : activeTab === "financeErp"
+          ? `Access Denied — Finance ERP Hub is restricted to Finance Manager, Director, and Office Manager (current role: ${currentUserRole}).`
+          : `Access Denied — Your role (${currentUserRole}) is not authorized for this module.`
       });
       setActiveTab(fallback);
     }
@@ -1180,13 +1203,7 @@ export default function App() {
     };
   }, []);
 
-  // Enforce strict RBAC on role changes
-  React.useEffect(() => {
-    const allowed = tabPermissions[currentUserRole];
-    if (allowed && !allowed.includes(activeTab)) {
-      setActiveTab("dashboard");
-    }
-  }, [currentUserRole, activeTab]);
+  // Strict RBAC route isolation & deniedRouteBanner handled in primary activeTab guard above
 
   // Inactivity timeout handler
   React.useEffect(() => {
@@ -2379,18 +2396,20 @@ export default function App() {
             <PWAInstallButton isAmharic={isAmharic} />
 
             {/* Settings ⚙️ Quick Access Button */}
-            <button
-              onClick={() => navigateToTab("securitySettings")}
-              className={`p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl border text-xs font-bold transition-colors flex items-center space-x-1 cursor-pointer ${
-                activeTab === "securitySettings"
-                  ? "bg-slate-900 text-white border-slate-900"
-                  : "bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200"
-              }`}
-              title={isAmharic ? "ቅንጅቶች (Settings ⚙️)" : "Settings ⚙️"}
-            >
-              <Settings size={14} className={activeTab === "securitySettings" ? "text-red-400" : "text-slate-700"} />
-              <span className="hidden md:inline">{isAmharic ? "Settings ⚙️" : "Settings ⚙️"}</span>
-            </button>
+            {hasAccess("securitySettings") && (
+              <button
+                onClick={() => navigateToTab("securitySettings")}
+                className={`p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl border text-xs font-bold transition-colors flex items-center space-x-1 cursor-pointer ${
+                  activeTab === "securitySettings"
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200"
+                }`}
+                title={isAmharic ? "ቅንጅቶች (Settings ⚙️)" : "Settings ⚙️"}
+              >
+                <Settings size={14} className={activeTab === "securitySettings" ? "text-red-400" : "text-slate-700"} />
+                <span className="hidden md:inline">{isAmharic ? "Settings ⚙️" : "Settings ⚙️"}</span>
+              </button>
+            )}
 
             {/* Locked Duty Profile Badge (Responsive) */}
             <div className="flex items-center space-x-1.5 bg-slate-100 p-1 sm:p-1.5 rounded-xl border border-slate-200 max-w-[140px] sm:max-w-[220px]">
@@ -2539,7 +2558,7 @@ export default function App() {
             </button>
 
             {/* Dashboard Tab */}
-            {tabPermissions[currentUserRole]?.includes("dashboard") && (
+            {hasAccess("dashboard") && (
               <button
                 onClick={() => navigateToTab("dashboard")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2552,7 +2571,7 @@ export default function App() {
             )}
 
             {/* Task Management & Multi-Field Search Tab */}
-            {tabPermissions[currentUserRole]?.includes("taskManagement") && (
+            {hasAccess("taskManagement") && (
               <button
                 onClick={() => navigateToTab("taskManagement")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2565,7 +2584,7 @@ export default function App() {
             )}
 
             {/* Firestore Data Explorer Tab (Admin/Authorized Only) */}
-            {tabPermissions[currentUserRole]?.includes("firestoreExplorer") && (
+            {hasAccess("firestoreExplorer") && (
               <button
                 onClick={() => navigateToTab("firestoreExplorer")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2578,7 +2597,7 @@ export default function App() {
             )}
 
             {/* Enterprise Notification Center Tab */}
-            {tabPermissions[currentUserRole]?.includes("notificationCenter") && (
+            {hasAccess("notificationCenter") && (
               <button
                 id="tab-btn-notification-center"
                 onClick={() => navigateToTab("notificationCenter")}
@@ -2597,7 +2616,7 @@ export default function App() {
             )}
 
             {/* Custom Data Input Hub Tab */}
-            {tabPermissions[currentUserRole]?.includes("customInputHub") && (
+            {hasAccess("customInputHub") && (
               <button
                 onClick={() => navigateToTab("customInputHub")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2610,7 +2629,7 @@ export default function App() {
             )}
 
             {/* Worker Profiles Tab */}
-            {tabPermissions[currentUserRole]?.includes("workerProfiles") && (
+            {hasAccess("workerProfiles") && (
               <button
                 onClick={() => navigateToTab("workerProfiles")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2623,7 +2642,7 @@ export default function App() {
             )}
 
             {/* Enterprise ERP Suite Tab */}
-            {tabPermissions[currentUserRole]?.includes("enterpriseErp") && (
+            {hasAccess("enterpriseErp") && (
               <button
                 onClick={() => navigateToTab("enterpriseErp")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2639,7 +2658,7 @@ export default function App() {
             )}
 
             {/* Procurement Governance Tab */}
-            {tabPermissions[currentUserRole]?.includes("procurementWorkflow") && (
+            {hasAccess("procurementWorkflow") && (
               <button
                 onClick={() => navigateToTab("procurementWorkflow")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2652,7 +2671,7 @@ export default function App() {
             )}
 
             {/* Finance ERP Hub Tab */}
-            {tabPermissions[currentUserRole]?.includes("financeErp") && (
+            {hasAccess("financeErp") && (
               <button
                 onClick={() => navigateToTab("financeErp")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2668,7 +2687,7 @@ export default function App() {
             )}
 
             {/* Enterprise HRM & Payroll Tab */}
-            {tabPermissions[currentUserRole]?.includes("hrmEnterprise") && (
+            {hasAccess("hrmEnterprise") && (
               <button
                 onClick={() => navigateToTab("hrmEnterprise")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2694,7 +2713,7 @@ export default function App() {
             )}
 
             {/* Projects & Documents Tab */}
-            {tabPermissions[currentUserRole]?.includes("projectDocs") && (
+            {hasAccess("projectDocs") && (
               <button
                 onClick={() => navigateToTab("projectDocs")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2707,7 +2726,7 @@ export default function App() {
             )}
 
             {/* Site Layout Tab */}
-            {tabPermissions[currentUserRole]?.includes("siteLayout") && (
+            {hasAccess("siteLayout") && (
               <button
                 onClick={() => navigateToTab("siteLayout")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2720,7 +2739,7 @@ export default function App() {
             )}
 
             {/* CAD Drawings & Photos Tab */}
-            {tabPermissions[currentUserRole]?.includes("cadDrawing") && (
+            {hasAccess("cadDrawing") && (
               <button
                 onClick={() => navigateToTab("cadDrawing")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2733,7 +2752,7 @@ export default function App() {
             )}
 
             {/* Surveying & Concrete Tab */}
-            {tabPermissions[currentUserRole]?.includes("surveying") && (
+            {hasAccess("surveying") && (
               <button
                 onClick={() => navigateToTab("surveying")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2746,7 +2765,7 @@ export default function App() {
             )}
 
             {/* Attendance Tab */}
-            {tabPermissions[currentUserRole]?.includes("attendance") && (
+            {hasAccess("attendance") && (
               <button
                 onClick={() => navigateToTab("attendance")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2811,7 +2830,7 @@ export default function App() {
             )}
 
             {/* Planning & Gantt Scheduler */}
-            {tabPermissions[currentUserRole]?.includes("planning") && (
+            {hasAccess("planning") && (
               <button
                 onClick={() => navigateToTab("planning")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2824,7 +2843,7 @@ export default function App() {
             )}
 
             {/* Daily progress logging */}
-            {tabPermissions[currentUserRole]?.includes("progress") && (
+            {hasAccess("progress") && (
               <button
                 onClick={() => navigateToTab("progress")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2837,7 +2856,7 @@ export default function App() {
             )}
 
             {/* Aluminum Formwork Management Tab */}
-            {tabPermissions[currentUserRole]?.includes("formworkManagement") && (
+            {hasAccess("formworkManagement") && (
               <button
                 onClick={() => navigateToTab("formworkManagement")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2850,7 +2869,7 @@ export default function App() {
             )}
 
             {/* Performance Rankings Tab */}
-            {tabPermissions[currentUserRole]?.includes("performance") && (
+            {hasAccess("performance") && (
               <button
                 onClick={() => navigateToTab("performance")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2863,7 +2882,7 @@ export default function App() {
             )}
 
             {/* Safety and Quality Checks */}
-            {tabPermissions[currentUserRole]?.includes("safetyQuality") && (
+            {hasAccess("safetyQuality") && (
               <button
                 onClick={() => navigateToTab("safetyQuality")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2876,7 +2895,7 @@ export default function App() {
             )}
 
             {/* AI Site Photo & Concrete Readiness Inspection Tab */}
-            {tabPermissions[currentUserRole]?.includes("aiInspection") && (
+            {hasAccess("aiInspection") && (
               <button
                 onClick={() => navigateToTab("aiInspection")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-red-400 transition-colors cursor-pointer border-b-2 ${
@@ -2889,7 +2908,7 @@ export default function App() {
             )}
 
             {/* AI Predictive Analytics */}
-            {tabPermissions[currentUserRole]?.includes("predictions") && (
+            {hasAccess("predictions") && (
               <button
                 onClick={() => navigateToTab("predictions")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-rose-400 transition-colors cursor-pointer border-b-2 ${
@@ -2902,7 +2921,7 @@ export default function App() {
             )}
 
             {/* Admin Setup Tab */}
-            {tabPermissions[currentUserRole]?.includes("admin") && (
+            {hasAccess("admin") && (
               <button
                 onClick={() => navigateToTab("admin")}
                 className={`px-4 py-3 flex items-center space-x-1.5 transition-colors cursor-pointer border-b-2 ${
@@ -2915,7 +2934,7 @@ export default function App() {
             )}
 
             {/* Audit Log Tab */}
-            {tabPermissions[currentUserRole]?.includes("auditLog") && (
+            {hasAccess("auditLog") && (
               <button
                 onClick={() => navigateToTab("auditLog")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-emerald-400 transition-colors cursor-pointer border-b-2 ${
@@ -2928,7 +2947,7 @@ export default function App() {
             )}
 
             {/* Mobile Apps Tab */}
-            {tabPermissions[currentUserRole]?.includes("mobileApps") && (
+            {hasAccess("mobileApps") && (
               <button
                 onClick={() => navigateToTab("mobileApps")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-indigo-400 transition-colors cursor-pointer border-b-2 ${
@@ -2954,7 +2973,7 @@ export default function App() {
             )}
 
             {/* Subcontractor Portal Tab */}
-            {tabPermissions[currentUserRole]?.includes("subcontractorPortal") && (
+            {hasAccess("subcontractorPortal") && (
               <button
                 onClick={() => navigateToTab("subcontractorPortal")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-amber-500 transition-colors cursor-pointer border-b-2 ${
@@ -2967,7 +2986,7 @@ export default function App() {
             )}
 
             {/* Unified Warehouse & Site Store Hub Tab */}
-            {tabPermissions[currentUserRole]?.includes("warehouseSiteStore") && (
+            {hasAccess("warehouseSiteStore") && (
               <button
                 onClick={() => navigateToTab("warehouseSiteStore")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-emerald-400 transition-colors cursor-pointer border-b-2 ${
@@ -2980,7 +2999,7 @@ export default function App() {
             )}
 
             {/* Separate Site Store App Tab (Store Owner / Store Manager / Director / Super Admin / Head Office) */}
-            {tabPermissions[currentUserRole]?.includes("storeOwnerApp") && (
+            {hasAccess("storeOwnerApp") && (
               <button
                 onClick={() => navigateToTab("storeOwnerApp")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-teal-400 transition-colors cursor-pointer border-b-2 ${
@@ -2993,7 +3012,7 @@ export default function App() {
             )}
 
             {/* Site Store Material Movement & Requisitions Hub */}
-            {tabPermissions[currentUserRole]?.includes("siteStoreMovement") && (
+            {hasAccess("siteStoreMovement") && (
               <button
                 onClick={() => navigateToTab("siteStoreMovement")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-cyan-400 transition-colors cursor-pointer border-b-2 ${
@@ -3006,7 +3025,7 @@ export default function App() {
             )}
 
             {/* Panel Traceability Module Tab */}
-            {tabPermissions[currentUserRole]?.includes("panelTraceability") && (
+            {hasAccess("panelTraceability") && (
               <button
                 onClick={() => navigateToTab("panelTraceability")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-red-400 transition-colors cursor-pointer border-b-2 ${
@@ -3019,7 +3038,7 @@ export default function App() {
             )}
 
             {/* Security & Settings Tab */}
-            {tabPermissions[currentUserRole]?.includes("securitySettings") && (
+            {hasAccess("securitySettings") && (
               <button
                 onClick={() => navigateToTab("securitySettings")}
                 className={`px-4 py-3 flex items-center space-x-1.5 text-red-500 transition-colors cursor-pointer border-b-2 ${
@@ -3398,7 +3417,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "financeErp" && (
+        {activeTab === "financeErp" && hasAccess("financeErp") && (
           <FinanceErpHub 
             isAmharic={isAmharic}
             currentUserRole={currentUserRole}
@@ -3429,7 +3448,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "projectDocs" && (
+        {activeTab === "projectDocs" && hasAccess("projectDocs") && (
           <div className="space-y-6">
             <div className="bg-white p-2.5 rounded-xl border border-slate-200/80 shadow-xs flex items-center justify-between">
               <div className="flex items-center space-x-2">
@@ -3485,7 +3504,7 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === "siteLayout" && (
+        {activeTab === "siteLayout" && hasAccess("siteLayout") && (
           <SiteLayout
             workers={workers}
             teams={teams}
@@ -3496,7 +3515,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "cadDrawing" && (
+        {activeTab === "cadDrawing" && hasAccess("cadDrawing") && (
           <CadDrawingModule
             workers={workers}
             teams={teams}
@@ -3589,7 +3608,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "planning" && (
+        {activeTab === "planning" && hasAccess("planning") && (
           <PlanningScheduler 
             zones={zones} 
             onUpdateZone={handleUpdateZone} 
@@ -3657,7 +3676,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "aiInspection" && (
+        {activeTab === "aiInspection" && hasAccess("aiInspection") && (
           <AiPhotoInspection 
             isAmharic={isAmharic}
             currentUserRole={currentUserRole}
@@ -3719,7 +3738,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "subcontractorPortal" && (
+        {activeTab === "subcontractorPortal" && hasAccess("subcontractorPortal") && (
           <SubcontractorPortal 
             workers={workers}
             zones={zones}

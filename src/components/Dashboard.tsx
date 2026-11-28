@@ -595,10 +595,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
               )}
               {currentUserRole === UserRole.TEAM_LEADER && (
                 <>
-                  <button onClick={() => setActiveTab("planning")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>📅 {isAmharic ? "የግንባታ የጊዜ ሰሌዳ" : "Formwork Gantt Planning"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
+                  {(!hasAccess || hasAccess("planning")) && (
+                    <button onClick={() => setActiveTab("planning")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>📅 {isAmharic ? "የግንባታ የጊዜ ሰሌዳ" : "Formwork Gantt Planning"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
                   <button onClick={() => setActiveTab("progress")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
                     <span>🏗️ {isAmharic ? "የእለት ፓነል ስራ ምዝገባ" : "Log Daily Panel Progress"}</span>
                     <ChevronRight size={12} className="text-slate-400" />

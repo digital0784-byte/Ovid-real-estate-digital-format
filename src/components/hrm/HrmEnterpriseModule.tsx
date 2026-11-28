@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { financeErpAllowedRoles } from "../../config/financeAccess";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -247,15 +248,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
     const unsubs: (() => void)[] = [];
     DbService.getProjects().then(setProjects).catch(() => {});
 
-    const canReadAccounts =
-      perms.canDisbursePayroll ||
-      perms.canApproveFinanceStage ||
-      perms.canManageEmployees ||
-      perms.isHrManager ||
-      perms.isDirector ||
-      perms.isOperationManager ||
-      perms.isProjectManager ||
-      perms.isAuditor;
+    const canReadAccounts = financeErpAllowedRoles.includes(currentUserRole);
     if (canReadAccounts) {
       unsubs.push(DbService.subscribeFinancialAccounts(setBankAccounts));
     }
@@ -3700,13 +3693,15 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                 <Fingerprint size={14} className="text-purple-400" />
                 <span>{isAmharic ? "የባዮሜትሪክ ምዝገባ ሰሌዳ" : "Biometric Enrollment Board"}</span>
               </button>
-              <button
-                onClick={() => onNavigateToTab("financeErp")}
-                className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-slate-500 text-xs font-bold text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Landmark size={14} className="text-emerald-400" />
-                <span>{isAmharic ? "ፋይናንስ እና ክፍል 8 GL ክፈት" : "Open Finance & Part 8 GL"}</span>
-              </button>
+              {financeErpAllowedRoles.includes(currentUserRole) && (
+                <button
+                  onClick={() => onNavigateToTab("financeErp")}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-slate-500 text-xs font-bold text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Landmark size={14} className="text-emerald-400" />
+                  <span>{isAmharic ? "ፋይናንስ እና ክፍል 8 GL ክፈት" : "Open Finance & Part 8 GL"}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

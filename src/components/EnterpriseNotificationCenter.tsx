@@ -46,6 +46,8 @@ import {
   NotificationFilterState 
 } from "../types";
 import { NotificationService, adaptToEnterpriseNotification } from "../services/notificationService";
+import { canAccessFinanceErp, financeErpAllowedRoles } from "../config/financeAccess";
+import { isTemporarilyDisabled } from "../config/features";
 
 interface EnterpriseNotificationCenterProps {
   currentUserRole: UserRole | string;
@@ -264,8 +266,8 @@ export const EnterpriseNotificationCenter: React.FC<EnterpriseNotificationCenter
           projectName: selectedProject || "Addis Ababa Tower Block A",
           sender: "HR Worker Registration",
           senderRole: "HR Manager",
-          receiver: "Finance Manager & HR",
-          targetRoles: [UserRole.SUPER_ADMIN, UserRole.HR_MANAGER, UserRole.FINANCE_MANAGER, UserRole.HEAD_OFFICE],
+          receiver: "Finance Manager, Director & Office Manager",
+          targetRoles: [...financeErpAllowedRoles],
           deliveryChannels: { inApp: true, push: true, email: false, sms: false },
           actionTab: "financeErp"
         };
@@ -1207,7 +1209,10 @@ export const EnterpriseNotificationCenter: React.FC<EnterpriseNotificationCenter
                       </button>
                     </div>
 
-                    {notif.actionTab && onNavigateToTab && (
+                    {notif.actionTab &&
+                      onNavigateToTab &&
+                      !isTemporarilyDisabled(notif.actionTab) &&
+                      (notif.actionTab !== "financeErp" || canAccessFinanceErp(currentUserRole)) && (
                       <button
                         onClick={() => onNavigateToTab(notif.actionTab!)}
                         className="w-full px-3 py-1.5 bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-amber-400 font-bold border border-amber-500/40 rounded-xl text-xs transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
@@ -1458,7 +1463,9 @@ export const EnterpriseNotificationCenter: React.FC<EnterpriseNotificationCenter
                     <span className="text-[10px] text-slate-400 font-bold block pt-1">Automated Recipients:</span>
                     <p className="text-[11px] text-amber-300 font-mono">1. Warehouse Manager • 2. Head Office Manager • 3. Super Admin</p>
                     <div className="pt-2">
-                      {onNavigateToTab && (
+                      {onNavigateToTab &&
+                        !isTemporarilyDisabled(selectedNotif.actionTab || "siteStoreMovement") &&
+                        ((selectedNotif.actionTab || "siteStoreMovement") !== "financeErp" || canAccessFinanceErp(currentUserRole)) && (
                         <button
                           onClick={() => {
                             onNavigateToTab(selectedNotif.actionTab || "siteStoreMovement");
@@ -1541,7 +1548,10 @@ export const EnterpriseNotificationCenter: React.FC<EnterpriseNotificationCenter
                 </button>
               </div>
 
-              {selectedNotif.actionTab && onNavigateToTab && (
+              {selectedNotif.actionTab &&
+                onNavigateToTab &&
+                !isTemporarilyDisabled(selectedNotif.actionTab) &&
+                (selectedNotif.actionTab !== "financeErp" || canAccessFinanceErp(currentUserRole)) && (
                 <button
                   onClick={() => {
                     onNavigateToTab(selectedNotif.actionTab!);
