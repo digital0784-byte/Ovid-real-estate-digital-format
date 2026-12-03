@@ -6,7 +6,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import { QRCodeSVG } from "qrcode.react";
 import { SIMULATIONS_ENABLED, SIMULATION_ONLY_TABS, isTemporarilyDisabled } from "./config/features";
-import { financeErpAllowedRoles } from "./config/financeAccess";
+import { FINANCE_ERP_ALLOWED_ROLES, canAccessFinanceErp } from "./config/financeAccess";
 import {
   resolveUserRole,
   isSensitiveRole,
@@ -96,6 +96,7 @@ import { resolveBiometricMappingPermissions } from "./services/biometricMappingS
 import { PWAInstallButton } from "./components/PWAInstallButton";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import { ProcurementWorkflowHub } from "./components/ProcurementWorkflowHub";
+import { useBackNavigation } from "./hooks/useBackNavigation";
 
 // Lucide Icons
 import { 
@@ -786,7 +787,7 @@ export default function App() {
     UserRole.WAREHOUSE_MANAGER
   ];
 
-  const rawTabPermissions: Record<UserRole, string[]> = {
+  const tabPermissionsRaw: Record<UserRole, string[]> = {
     [UserRole.SUPER_ADMIN]: allTabs.filter(t => t !== "financeErp"),
     [UserRole.SYSTEM_OPERATOR]: ["dashboard", "taskManagement", "firestoreExplorer", "auditLog", "securitySettings", "notificationCenter", "customInputHub", "headOfficeSync", "mobileApps", "launchReadiness", "predictions", "biometricBoard", "fingerprintBoard", "biometricKiosk", "siteLayout", "cadDrawing", "projectDocs", "panelTraceability", "siteStoreMovement"],
     [UserRole.HEAD_OFFICE]: allTabs.filter(t => t !== "financeErp"),
@@ -822,25 +823,28 @@ export default function App() {
   };
 
   const tabPermissions: Record<UserRole, string[]> = Object.fromEntries(
-    Object.entries(rawTabPermissions).map(([role, tabs]) => [
-      role,
-      tabs.filter(
-        (tab) =>
-          !isTemporarilyDisabled(tab) &&
-          (tab !== "financeErp" || financeErpAllowedRoles.includes(role as UserRole))
-      ),
-    ])
+    Object.entries(tabPermissionsRaw).map(([role, tabs]) => {
+      const typedRole = role as UserRole;
+      const isAllowedFinance = FINANCE_ERP_ALLOWED_ROLES.includes(typedRole);
+      const baseTabs = tabs.filter(
+        (tab) => !isTemporarilyDisabled(tab) && (tab !== "financeErp" || isAllowedFinance)
+      );
+      if (isAllowedFinance && !baseTabs.includes("financeErp") && !isTemporarilyDisabled("financeErp")) {
+        baseTabs.push("financeErp");
+      }
+      return [role, baseTabs];
+    })
   ) as Record<UserRole, string[]>;
 
   const hasAccess = (tab: string): boolean => {
+    if (tab === "financeErp") {
+      return canAccessFinanceErp(currentUserRole);
+    }
     if (isTemporarilyDisabled(tab)) {
       return false;
     }
     if (!SIMULATIONS_ENABLED && SIMULATION_ONLY_TABS.has(tab)) {
       return false;
-    }
-    if (tab === "financeErp") {
-      return financeErpAllowedRoles.includes(currentUserRole);
     }
     if (tab === "formworkManagement") {
       return formworkAllowedRoles.includes(currentUserRole);
@@ -915,6 +919,13 @@ export default function App() {
     currentUserRole === ("Pending" as any) ||
     (currentUserProfile != null && currentUserProfile.status !== "Active")
   );
+
+  const { exitHint } = useBackNavigation({
+    activeTab,
+    setActiveTab,
+    enabled: isAuthenticated && !isPendingUser,
+    onBack: () => setIsSidebarOpen(false),
+  });
 
   const mfaGateRequired = Boolean(
     isAuthenticated &&
@@ -4730,6 +4741,16 @@ export default function App() {
       </AnimatePresence>
 
       <OfflineIndicator isAmharic={isAmharic} />
+
+      {exitHint && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[9999] bg-slate-900/95 text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-full shadow-lg border border-slate-700/80 pointer-events-none whitespace-nowrap"
+        >
+          {isAmharic ? "ለመውጣት እንደገና 'ተመለስ' ይጫኑ" : "Press back again to exit"}
+        </div>
+      )}
 
     </div>
   );

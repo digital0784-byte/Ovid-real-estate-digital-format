@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { simulationsEnabled, blockedAsSimulation, SIMULATION_ONLY_TABS } from '../config/features';
+import {
+  simulationsEnabled,
+  blockedAsSimulation,
+  SIMULATION_ONLY_TABS,
+  TEMPORARILY_DISABLED_TABS,
+  isTemporarilyDisabled,
+} from '../config/features';
 
 describe('features configuration & simulation gating', () => {
   afterEach(() => {
@@ -32,5 +38,21 @@ describe('features configuration & simulation gating', () => {
     const blocked = blockedAsSimulation('x', true);
     expect(blocked).toBe(false);
     expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it('temporarily closes the 6 specified modules for all roles while keeping dashboard open', () => {
+    const expectedClosed = [
+      'aiInspection',
+      'cadDrawing',
+      'planning',
+      'projectDocs',
+      'siteLayout',
+      'subcontractorPortal',
+    ];
+    expect(Array.from(TEMPORARILY_DISABLED_TABS).sort()).toEqual(expectedClosed);
+    for (const tab of expectedClosed) {
+      expect(isTemporarilyDisabled(tab)).toBe(true);
+    }
+    expect(isTemporarilyDisabled('dashboard')).toBe(false);
   });
 });

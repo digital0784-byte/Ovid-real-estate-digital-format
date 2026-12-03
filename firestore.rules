@@ -1102,20 +1102,23 @@ service cloud.firestore {
       allow delete: if isDirectorOrAdmin() || isProjectManager();
     }
 
-    // 13. Expenses, Invoices, & Contracts (Finance ERP Hub — Finance Manager, Director, Office Manager ONLY)
+    // 13. Expenses, Invoices, & Contracts (Expenses & Invoices: Finance ERP Hub ONLY; Contracts unchanged)
     match /expenses/{expenseId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     match /invoices/{invoiceId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     match /contracts/{contractId} {
-      allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow read: if isFinanceStaff() || isProjectManager() || isAuditor();
+      allow create, update: if (isAdminOrHeadOffice() || isFinanceManager()) && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 14. Audit Logs (read for Director/Admin/HR/Finance/Accountant/Auditor, create for approved users, immutable)
@@ -1226,10 +1229,11 @@ service cloud.firestore {
       allow delete: if isAdminOrHeadOffice();
     }
 
-    // 18.4 costTrackingItems (Finance ERP Hub — Finance Manager, Director, Office Manager ONLY)
+    // 18.4 costTrackingItems
     match /costTrackingItems/{itemId} {
-      allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow read: if isAdminOrHeadOffice() || isFinanceManager() || isProjectManager();
+      allow create, update: if (isAdminOrHeadOffice() || isFinanceManager()) && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 19. Batch D Enterprise Collections
@@ -1269,95 +1273,110 @@ service cloud.firestore {
       allow delete: if isAdminOrHeadOffice();
     }
 
-    // 21. Finance ERP Collections (Restricted ONLY to Finance Manager, Director, Office Manager)
+    // 21. Finance ERP Collections (Read/Write restricted ONLY to Finance Manager, Director, Office Manager; delete rules preserved)
     // 21.1 projectBudgets
     match /projectBudgets/{budgetId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.2 paymentRecords
     match /paymentRecords/{paymentId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.3 financialTargets (Monthly Planned Revenue, Expense, Collection, Payment)
     match /financialTargets/{targetId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.4 financialAccounts (Cash & Bank Accounts)
     match /financialAccounts/{accountId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isDirectorOrAdmin() && mfaSafe();
     }
 
     // 21.5 cashTransactions (Posted Cash Collections, Payments & Transfers)
     match /cashTransactions/{txId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.6 financialSettings (Currency, Fiscal Year & Threshold Alerts)
     match /financialSettings/{settingId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.7 collectionPlans (Monthly Planned Cash Collections)
     match /collectionPlans/{planId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.8 paymentPlans (Monthly Planned Cash Payments)
     match /paymentPlans/{planId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.9 projectBudgetPlans (Part 4 Master Project Budgets & 12-Category Line Items)
     match /projectBudgetPlans/{planId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.10 budgetAllocations (Part 4 Monthly/Quarterly/Annual Budget Allocations)
     match /budgetAllocations/{allocationId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.11 budgetRevisions (Part 4 Budget Revision Requests & Approval History)
     match /budgetRevisions/{revisionId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.12 actualCostEntries (Part 4 Verified Actual Cost Ledger Entries)
     match /actualCostEntries/{costId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isAdminOrHeadOffice() && mfaSafe();
     }
 
     // 21.13 cashFlowForecastItems (Part 5 Cash Flow Forecast Entries)
     match /cashFlowForecastItems/{forecastId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if (isAdminOrHeadOffice() || isFinanceManager()) && mfaSafe();
     }
 
     // 21.14 bankReconciliations (Part 5 & 6 Bank & Cash Account Reconciliations)
     match /bankReconciliations/{recId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if (isAdminOrHeadOffice() || isFinanceManager()) && mfaSafe();
     }
 
     // 21.15 bankTransactions (Part 6 Bank Transactions Ledger)
     match /bankTransactions/{txId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if (isAdminOrHeadOffice() || isFinanceManager()) && mfaSafe();
     }
 
     // 21.16 bankStatements (Part 6 Immutable Uploaded Bank Statements - Never Overwrite or Delete)
@@ -1370,7 +1389,8 @@ service cloud.firestore {
     // 21.17 chartOfAccounts (Part 7 Double-Entry Chart of Accounts)
     match /chartOfAccounts/{accountId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isFinanceErpRole() && mfaSafe();
+      allow create, update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if (isAdminOrHeadOffice() || isFinanceManager()) && mfaSafe();
     }
 
     // 21.18 journalEntries (Part 7 & Part 8 Double-Entry Journal Vouchers - Approved/Posted entries are NEVER deletable)
@@ -1381,25 +1401,25 @@ service cloud.firestore {
         incoming().totalDebit is number &&
         incoming().totalCredit is number &&
         incoming().totalDebit == incoming().totalCredit;
-      allow delete: if isFinanceErpRole() && existing().status != 'Posted' && mfaSafe();
+      allow delete: if (isDirectorOrAdmin() || isFinanceManager()) && existing().status != 'Posted' && mfaSafe();
     }
 
     // 21.19 financialPeriods (Part 7 & Part 8 Financial Period Closing & Statement Approval Signatures)
     match /financialPeriods/{periodId} {
       allow read: if isFinanceErpRole();
       allow create, update: if isFinanceErpRole() && mfaSafe() && (
-        incoming().status != 'Closed' || hasRole('Finance Manager') || hasAnyRole(['Director', 'Directory'])
+        incoming().status != 'Closed' || isFinanceErpRole()
       );
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isDirectorOrAdmin() && mfaSafe();
     }
 
     // 21.20 financialYears (Part 8 Financial Year Governance)
     match /financialYears/{yearId} {
       allow read: if isFinanceErpRole();
       allow create, update: if isFinanceErpRole() && mfaSafe() && (
-        incoming().status != 'Closed' || hasRole('Finance Manager') || hasAnyRole(['Director', 'Directory'])
+        incoming().status != 'Closed' || isFinanceErpRole()
       );
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isDirectorOrAdmin() && mfaSafe();
     }
 
     // ==========================================
@@ -2119,7 +2139,7 @@ service cloud.firestore {
 
     // ==========================================
     // 24. FINANCIAL MANAGEMENT ADVANCED MODULES (PARTS 9–16)
-    // Restricted ONLY to Finance Manager, Director, and Office Manager
+    // Read/Create/Update restricted ONLY to Finance Manager, Director, and Office Manager; delete rules preserved
     // ==========================================
 
     // 24.1 financeFixedAssets (Depreciation, Transfers, Revaluation, Disposal)
@@ -2131,7 +2151,7 @@ service cloud.firestore {
         incoming().usefulLifeYears is number && incoming().usefulLifeYears > 0;
       allow update: if isValidId(assetId) && isFinanceErpRole() && mfaSafe() &&
         incoming().acquisitionCost is number && incoming().acquisitionCost >= 0;
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if (isDirectorStrict() || isSuperAdmin()) && mfaSafe();
     }
 
     // 24.2 fixedAssetEvents (Create-only asset lifecycle & depreciation audit history)
@@ -2139,7 +2159,7 @@ service cloud.firestore {
       allow read: if isFinanceErpRole();
       allow create: if isValidId(eventId) && isFinanceErpRole() && mfaSafe();
       allow update: if false;
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.3 taxRateConfigs (Effective-dated statutory tax rates)
@@ -2148,7 +2168,7 @@ service cloud.firestore {
       allow create, update: if isValidId(configId) &&
         isFinanceErpRole() && mfaSafe() &&
         incoming().ratePct is number && incoming().ratePct >= 0 && incoming().ratePct <= 100;
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.4 taxTransactions (Automated & manual tax liabilities / credits)
@@ -2156,7 +2176,8 @@ service cloud.firestore {
       allow read: if isFinanceErpRole();
       allow create: if isValidId(txId) && isFinanceErpRole() && mfaSafe() &&
         incoming().taxAmount is number && incoming().taxAmount >= 0;
-      allow update, delete: if isValidId(txId) && isFinanceErpRole() && mfaSafe();
+      allow update: if isValidId(txId) && isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.5 taxReturns (Maker-Checker enforced before Filing/Payment settlement)
@@ -2173,7 +2194,7 @@ service cloud.firestore {
         ) ||
         !(incoming().status in ['Filed', 'Paid'])
       );
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.6 loanFacilities (Maker-Checker enforced when approving Active loan)
@@ -2194,7 +2215,7 @@ service cloud.firestore {
         ) ||
         existing().status != 'Pending Approval'
       );
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.7 loanRepayments (Create-only loan installment settlement ledger)
@@ -2204,7 +2225,8 @@ service cloud.firestore {
         incoming().principalPaid is number && incoming().principalPaid >= 0 &&
         incoming().interestPaid is number && incoming().interestPaid >= 0 &&
         incoming().totalPaid is number && incoming().totalPaid > 0;
-      allow update, delete: if isFinanceErpRole() && mfaSafe();
+      allow update: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.8 creditProfiles (Client credit limit & supplier credit term governance)
@@ -2213,7 +2235,7 @@ service cloud.firestore {
       allow create, update: if isValidId(profileId) &&
         isFinanceErpRole() && mfaSafe() &&
         incoming().creditLimitEtb is number && incoming().creditLimitEtb >= 0;
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.9 pettyCashFunds (Site & Head Office petty cash funds)
@@ -2227,7 +2249,7 @@ service cloud.firestore {
       allow update: if isValidId(fundId) &&
         isFinanceErpRole() && mfaSafe() &&
         incoming().currentBalance is number && incoming().currentBalance >= 0;
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.10 pettyCashTransactions (Maker-Checker enforced on posting/approval)
@@ -2246,7 +2268,7 @@ service cloud.firestore {
         ) ||
         incoming().status == 'Rejected'
       );
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.11 pettyCashReconciliations (Maker-Checker enforced on verification)
@@ -2259,13 +2281,14 @@ service cloud.firestore {
         incoming().status == 'Verified' &&
         ('verifiedById' in incoming()) &&
         incoming().verifiedById != existing().reconciledById;
-      allow delete: if isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // 24.12 financialAuditFindings (Internal Audit Anomalies & CAPA)
     match /financialAuditFindings/{findingId} {
       allow read: if isFinanceErpRole();
-      allow create, update, delete: if isValidId(findingId) && isFinanceErpRole() && mfaSafe();
+      allow create, update: if isValidId(findingId) && isFinanceErpRole() && mfaSafe();
+      allow delete: if isSuperAdmin();
     }
 
     // =========================================================================

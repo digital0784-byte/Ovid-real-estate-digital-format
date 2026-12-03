@@ -1,5 +1,5 @@
 import { EnterpriseNotification, NotificationCategory, NotificationPriority, NotificationStatus, UserRole } from "../types";
-import { financeErpAllowedRoles } from "../config/financeAccess";
+import { canAccessFinanceErp } from "../config/financeAccess";
 import { isTemporarilyDisabled } from "../config/features";
 
 const STORAGE_KEY_NOTIFICATIONS = "buildsync_enterprise_notifications";
@@ -1392,7 +1392,10 @@ export class NotificationService {
       return false;
     }
 
-    if (notif.actionTab === "financeErp" && !financeErpAllowedRoles.includes(canonicalUserRole as UserRole)) {
+    const isFinanceNotification =
+      notif.actionTab === "financeErp" ||
+      /finance/i.test(String(notif.category || ""));
+    if (isFinanceNotification && !canAccessFinanceErp(canonicalUserRole)) {
       return false;
     }
 
@@ -1500,7 +1503,16 @@ export class NotificationService {
     const readIds = this.getReadNotificationIds();
     const userCtx: NotificationUserContext = { role, uid, projectName };
 
-    const filtered = all.filter((n) => this.isNotificationTargetedToUser(n, userCtx));
+    const canonicalRole = normalizeNotificationRole(role);
+    const filtered = all.filter((n) => {
+      if (
+        (n.actionTab === "financeErp" || /finance/i.test(String(n.category || ""))) &&
+        !canAccessFinanceErp(canonicalRole)
+      ) {
+        return false;
+      }
+      return this.isNotificationTargetedToUser(n, userCtx);
+    });
 
     // Ensure read status is respected and sort newest to oldest
     const processed = filtered.map((item) => {

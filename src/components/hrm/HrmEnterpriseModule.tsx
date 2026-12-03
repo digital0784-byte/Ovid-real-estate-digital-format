@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { financeErpAllowedRoles } from "../../config/financeAccess";
+import { canAccessFinanceErp } from "../../config/financeAccess";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -248,7 +248,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
     const unsubs: (() => void)[] = [];
     DbService.getProjects().then(setProjects).catch(() => {});
 
-    const canReadAccounts = financeErpAllowedRoles.includes(currentUserRole);
+    const canReadAccounts = canAccessFinanceErp(currentUserRole);
     if (canReadAccounts) {
       unsubs.push(DbService.subscribeFinancialAccounts(setBankAccounts));
     }
@@ -3693,7 +3693,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                 <Fingerprint size={14} className="text-purple-400" />
                 <span>{isAmharic ? "የባዮሜትሪክ ምዝገባ ሰሌዳ" : "Biometric Enrollment Board"}</span>
               </button>
-              {financeErpAllowedRoles.includes(currentUserRole) && (
+              {canAccessFinanceErp(currentUserRole) && (
                 <button
                   onClick={() => onNavigateToTab("financeErp")}
                   className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-slate-500 text-xs font-bold text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
