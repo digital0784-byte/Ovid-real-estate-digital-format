@@ -5,8 +5,7 @@ import { auth, db, isFirebaseReady, handleFirestoreError, OperationType, getDocW
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import { QRCodeSVG } from "qrcode.react";
-import { SIMULATIONS_ENABLED, SIMULATION_ONLY_TABS, isTemporarilyDisabled } from "./config/features";
-import { FINANCE_ERP_ALLOWED_ROLES, canAccessFinanceErp } from "./config/financeAccess";
+import { isTemporarilyDisabled } from "./config/features";
 import {
   resolveUserRole,
   isSensitiveRole,
@@ -97,6 +96,12 @@ import { PWAInstallButton } from "./components/PWAInstallButton";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import { ProcurementWorkflowHub } from "./components/ProcurementWorkflowHub";
 import { useBackNavigation } from "./hooks/useBackNavigation";
+import {
+  buildTabPermissions,
+  FORMWORK_ALLOWED_ROLES,
+  getVisibleAllTabs,
+  hasTabAccess,
+} from "./config/navigationAccess";
 
 // Lucide Icons
 import { 
@@ -773,91 +778,15 @@ export default function App() {
     }
   };
 
-  const rawAllTabs = ["dashboard", "taskManagement", "firestoreExplorer", "notificationCenter", "customInputHub", "workerProfiles", "enterpriseErp", "procurementWorkflow", "financeErp", "hrmEnterprise", "hrmBiometricMapping", "attendance", "biometricBoard", "fingerprintBoard", "biometricKiosk", "planning", "progress", "performance", "safetyQuality", "predictions", "admin", "auditLog", "aiInspection", "headOfficeSync", "siteLayout", "cadDrawing", "projectDocs", "surveying", "formworkManagement", "panelTraceability", "securitySettings", "mobileApps", "launchReadiness", "subcontractorPortal", "siteStoreMovement", "warehouseSiteStore", "storeOwnerApp"];
-  const allTabs = (
-    SIMULATIONS_ENABLED
-      ? rawAllTabs
-      : rawAllTabs.filter((tab) => !SIMULATION_ONLY_TABS.has(tab))
-  ).filter((tab) => !isTemporarilyDisabled(tab));
+  const allTabs = getVisibleAllTabs();
 
   // Aluminum Formwork Management System is strictly controlled ONLY by Warehouse Manager App, Head Office Manager App, and Admin App
-  const formworkAllowedRoles: UserRole[] = [
-    UserRole.SUPER_ADMIN,
-    UserRole.HEAD_OFFICE,
-    UserRole.WAREHOUSE_MANAGER
-  ];
+  const formworkAllowedRoles = FORMWORK_ALLOWED_ROLES;
 
-  const tabPermissionsRaw: Record<UserRole, string[]> = {
-    [UserRole.SUPER_ADMIN]: allTabs.filter(t => t !== "financeErp"),
-    [UserRole.SYSTEM_OPERATOR]: ["dashboard", "taskManagement", "firestoreExplorer", "auditLog", "securitySettings", "notificationCenter", "customInputHub", "headOfficeSync", "mobileApps", "launchReadiness", "predictions", "biometricBoard", "fingerprintBoard", "biometricKiosk", "siteLayout", "cadDrawing", "projectDocs", "panelTraceability", "siteStoreMovement"],
-    [UserRole.HEAD_OFFICE]: allTabs.filter(t => t !== "financeErp"),
-    [UserRole.DIRECTOR]: allTabs.filter(t => t !== "formworkManagement"),
-    [UserRole.OFFICE_AND_TECHNICAL_ENGINEERING]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "warehouseSiteStore", "panelTraceability", "siteStoreMovement", "workerProfiles", "attendance", "planning", "progress", "performance", "safetyQuality", "aiInspection", "predictions", "siteLayout", "cadDrawing", "projectDocs", "surveying", "subcontractorPortal", "auditLog", "securitySettings", "mobileApps"],
-    [UserRole.OFFICE_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "financeErp", "hrmEnterprise", "hrmBiometricMapping", "warehouseSiteStore", "workerProfiles", "attendance", "projectDocs", "auditLog", "securitySettings", "mobileApps"],
-    [UserRole.OPERATION_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "enterpriseErp", "procurementWorkflow", "warehouseSiteStore", "workerProfiles", "attendance", "planning", "progress", "performance", "safetyQuality", "projectDocs", "subcontractorPortal", "auditLog", "securitySettings", "mobileApps"],
-    [UserRole.PROJECT_MANAGER]: allTabs.filter(t => t !== "formworkManagement" && t !== "storeOwnerApp" && t !== "financeErp"),
-    [UserRole.SITE_ENGINEER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmBiometricMapping", "panelTraceability", "siteStoreMovement", "planning", "progress", "safetyQuality", "aiInspection", "predictions", "siteLayout", "cadDrawing", "projectDocs", "surveying", "subcontractorPortal", "securitySettings", "mobileApps"],
-    [UserRole.SUPERVISOR]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "panelTraceability", "siteStoreMovement", "workerProfiles", "planning", "progress", "performance", "safetyQuality", "aiInspection", "siteLayout", "cadDrawing", "projectDocs", "surveying", "subcontractorPortal", "securitySettings", "mobileApps"],
-    [UserRole.TIME_KEEPER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "workerProfiles", "attendance", "biometricBoard", "fingerprintBoard", "biometricKiosk", "performance", "progress", "securitySettings", "mobileApps"],
-    [UserRole.TEAM_LEADER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "panelTraceability", "siteStoreMovement", "workerProfiles", "attendance", "fingerprintBoard", "progress", "safetyQuality", "siteLayout", "securitySettings", "mobileApps"],
-    [UserRole.GANG_CHIEF]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "panelTraceability", "siteStoreMovement", "attendance", "fingerprintBoard", "progress", "safetyQuality", "siteLayout", "securitySettings", "mobileApps"],
-    [UserRole.ASSEMBLER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "attendance", "progress", "siteLayout", "securitySettings", "mobileApps"],
-    [UserRole.WAREHOUSE_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "warehouseSiteStore", "panelTraceability", "siteStoreMovement", "formworkManagement", "enterpriseErp", "procurementWorkflow", "projectDocs", "securitySettings", "mobileApps", "launchReadiness"],
-    [UserRole.SITE_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "storeOwnerApp", "warehouseSiteStore", "panelTraceability", "siteStoreMovement", "projectDocs", "securitySettings", "mobileApps"],
-    [UserRole.STORE_MANAGER]: ["storeOwnerApp", "warehouseSiteStore", "notificationCenter", "securitySettings"],
-    [UserRole.MATERIAL_HANDLING]: ["warehouseSiteStore", "notificationCenter", "securitySettings"],
-    [UserRole.GATE_SECURITY_OFFICER]: ["warehouseSiteStore", "notificationCenter", "securitySettings"],
-    [UserRole.EMPLOYEE]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "workerProfiles", "attendance", "progress", "siteLayout", "securitySettings", "mobileApps"],
-    [UserRole.WORKER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "workerProfiles", "attendance", "progress", "siteLayout", "securitySettings", "mobileApps"],
-    [UserRole.HR]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "workerProfiles", "attendance", "biometricBoard", "fingerprintBoard", "performance", "admin", "auditLog", "securitySettings", "mobileApps", "launchReadiness"],
-    [UserRole.HR_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "workerProfiles", "attendance", "biometricBoard", "fingerprintBoard", "performance", "admin", "auditLog", "securitySettings", "mobileApps", "launchReadiness"],
-    [UserRole.FINANCE_MANAGER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "financeErp", "hrmEnterprise", "enterpriseErp", "procurementWorkflow", "warehouseSiteStore", "siteStoreMovement", "workerProfiles", "attendance", "auditLog", "subcontractorPortal", "headOfficeSync", "securitySettings", "mobileApps"],
-    [UserRole.ACCOUNTANT]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "enterpriseErp", "auditLog", "securitySettings", "mobileApps"],
-    [UserRole.SECTION_HEAD]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "hrmEnterprise", "hrmBiometricMapping", "warehouseSiteStore", "panelTraceability", "siteStoreMovement", "workerProfiles", "attendance", "planning", "progress", "performance", "safetyQuality", "siteLayout", "projectDocs", "subcontractorPortal", "securitySettings", "mobileApps"],
-    [UserRole.SURVEYOR]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "siteLayout", "cadDrawing", "projectDocs", "surveying", "securitySettings", "mobileApps"],
-    [UserRole.HSE_OFFICER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "safetyQuality", "aiInspection", "workerProfiles", "attendance", "projectDocs", "securitySettings", "mobileApps"],
-    [UserRole.DRIVER]: ["dashboard", "taskManagement", "notificationCenter", "customInputHub", "attendance", "securitySettings", "mobileApps"],
-    [UserRole.AUDITOR]: ["dashboard", "taskManagement", "firestoreExplorer", "notificationCenter", "customInputHub", "warehouseSiteStore", "panelTraceability", "hrmEnterprise", "enterpriseErp", "procurementWorkflow", "siteStoreMovement", "auditLog", "workerProfiles", "attendance", "projectDocs", "securitySettings", "mobileApps"],
-    [UserRole.PROCUREMENT_OFFICER]: ["dashboard", "taskManagement", "notificationCenter", "procurementWorkflow", "enterpriseErp", "warehouseSiteStore", "auditLog", "securitySettings", "mobileApps"],
-    [UserRole.EVALUATION_COMMITTEE]: ["dashboard", "taskManagement", "notificationCenter", "procurementWorkflow", "enterpriseErp", "auditLog", "securitySettings", "mobileApps"]
-  };
+  const tabPermissions: Record<UserRole, string[]> = buildTabPermissions();
 
-  const tabPermissions: Record<UserRole, string[]> = Object.fromEntries(
-    Object.entries(tabPermissionsRaw).map(([role, tabs]) => {
-      const typedRole = role as UserRole;
-      const isAllowedFinance = FINANCE_ERP_ALLOWED_ROLES.includes(typedRole);
-      const baseTabs = tabs.filter(
-        (tab) => !isTemporarilyDisabled(tab) && (tab !== "financeErp" || isAllowedFinance)
-      );
-      if (isAllowedFinance && !baseTabs.includes("financeErp") && !isTemporarilyDisabled("financeErp")) {
-        baseTabs.push("financeErp");
-      }
-      return [role, baseTabs];
-    })
-  ) as Record<UserRole, string[]>;
-
-  const hasAccess = (tab: string): boolean => {
-    if (tab === "financeErp") {
-      return canAccessFinanceErp(currentUserRole);
-    }
-    if (isTemporarilyDisabled(tab)) {
-      return false;
-    }
-    if (!SIMULATIONS_ENABLED && SIMULATION_ONLY_TABS.has(tab)) {
-      return false;
-    }
-    if (tab === "formworkManagement") {
-      return formworkAllowedRoles.includes(currentUserRole);
-    }
-    if (tab === "hrmBiometricMapping") {
-      return resolveBiometricMappingPermissions(currentUserRole).canView;
-    }
-    const permissions = tabPermissions[currentUserRole];
-    if (permissions) {
-      return permissions.includes(tab);
-    }
-    return true;
-  };
+  const hasAccess = (tab: string): boolean =>
+    hasTabAccess(currentUserRole, tab, tabPermissions);
 
   const [deniedRouteBanner, setDeniedRouteBanner] = useState<{
     attemptedRoute: string;
@@ -867,7 +796,7 @@ export default function App() {
 
   // Auto-redirect legacy warehouseManagerApp alias and enforce strict role route isolation
   React.useEffect(() => {
-    if (!currentUserRole) return;
+    if (!currentUserRole || currentUserRole === ("Pending" as any)) return;
 
     if (activeTab === "warehouseManagerApp") {
       const resolved = normalizeLegacyTabToWarehouse("warehouseManagerApp", currentUserRole);
@@ -2491,17 +2420,19 @@ export default function App() {
             </div>
 
             {/* Enterprise Notification Bell Dropdown */}
-            <NotificationBellDropdown
-              currentUserRole={currentUserRole}
-              currentUserId={currentUserProfile?.uid}
-              selectedProject={selectedProject || "ALL"}
-              onNavigateToHub={() => navigateToTab("notificationCenter")}
-              onNavigateToTab={(tabName) => navigateToTab(tabName)}
-              systemNotifications={notifications}
-              onMarkAsRead={handleMarkAsReadNotification}
-              onMarkAllAsRead={handleMarkAllAsReadNotifications}
-              isAmharic={isAmharic}
-            />
+            {hasAccess("notificationCenter") && (
+              <NotificationBellDropdown
+                currentUserRole={currentUserRole}
+                currentUserId={currentUserProfile?.uid}
+                selectedProject={selectedProject || "ALL"}
+                onNavigateToHub={() => navigateToTab("notificationCenter")}
+                onNavigateToTab={(tabName) => navigateToTab(tabName)}
+                systemNotifications={notifications}
+                onMarkAsRead={handleMarkAsReadNotification}
+                onMarkAllAsRead={handleMarkAllAsReadNotifications}
+                isAmharic={isAmharic}
+              />
+            )}
 
             {/* Language toggle widget */}
             <button
@@ -3149,9 +3080,12 @@ export default function App() {
                     {[
                       { id: "warehouseSiteStore", num: 7, nameEn: "Warehouse & Site Store", nameAm: "7. መጋዘን እና ሳይት ስቶር", icon: Building2 },
                       { id: "storeOwnerApp", num: 8, nameEn: "Site Store App", nameAm: "8. የሳይት ስቶር መተግበሪያ", icon: Store },
+                      { id: "siteStoreMovement", num: "8.1", nameEn: "Site Store Movement", nameAm: "8.1 የዕቃ እንቅስቃሴ እና ጥያቄ", icon: ArrowRightLeft },
                       { id: "enterpriseErp", num: 9, nameEn: "Enterprise ERP Suite", nameAm: "9. ኢንተርፕራይዝ ERP (Enterprise ERP)", icon: Cpu },
                       { id: "procurementWorkflow", num: "9.1", nameEn: "Procurement Governance", nameAm: "9.1 የግዢ ሥርዓት እና ቁጥጥር", icon: ShoppingCart },
                       { id: "financeErp", num: 10, nameEn: "Finance ERP Hub", nameAm: "10. የፋይናንስ ERP (Finance ERP Hub)", icon: DollarSign },
+                      { id: "hrmEnterprise", num: "10.1", nameEn: "HRM & Payroll", nameAm: "10.1 የሰው ኃይል እና ደመወዝ (HRM)", icon: Users },
+                      { id: "hrmBiometricMapping", num: "10.2", nameEn: "HRM Biometric Mapping", nameAm: "10.2 የባዮሜትሪክ መለያ ትስስር", icon: Fingerprint },
                       { id: "headOfficeSync", num: 11, nameEn: "Real-Time Cloud Sync", nameAm: "11. የደመና መረጃ ሲንክ (Cloud Sync)", icon: Database },
                       { id: "auditLog", num: 12, nameEn: "Audit Log", nameAm: "12. ኦዲት መዝገብ (Audit Log)", icon: ShieldCheck },
                     ].filter(item => hasAccess(item.id)).map(item => {
@@ -4371,6 +4305,25 @@ export default function App() {
                         </div>
                         <p className="text-xs text-slate-400 leading-normal">
                           {isAmharic ? "የፓነሎች ገጠማ፣ ማንሳት (Stripping) እና የቦታዎች ቁጥጥር" : "Panel tracking, erection, stripping & maintenance"}
+                        </p>
+                      </button>
+                    )}
+
+                    {hasAccess("panelTraceability") && (
+                      <button
+                        onClick={() => { navigateToTab("panelTraceability"); setShowModulesMenu(false); }}
+                        className={`p-4 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between group ${
+                          activeTab === "panelTraceability" ? "bg-red-950/40 border-red-500 shadow-md shadow-red-900/20" : "bg-slate-850/60 hover:bg-slate-800 border-slate-800 hover:border-slate-700"
+                        }`}
+                      >
+                        <div className="flex items-center space-x-3 mb-2">
+                          <div className="p-2 bg-red-500/10 text-red-400 rounded-lg group-hover:scale-110 transition-transform">
+                            <QrCode size={18} />
+                          </div>
+                          <span className="font-extrabold text-sm text-white">{isAmharic ? "13.1 የፓነል ዱካ መከታተያ" : "13.1 Panel Traceability"}</span>
+                        </div>
+                        <p className="text-xs text-slate-400 leading-normal">
+                          {isAmharic ? "የQR ኮድ እና የአሉሚኒየም ፓነሎች ጉዞ ክትትል" : "QR traceability, lifecycle tracking & panel movement"}
                         </p>
                       </button>
                     )}

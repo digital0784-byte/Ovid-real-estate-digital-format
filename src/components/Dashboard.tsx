@@ -563,34 +563,46 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="space-y-1.5 font-sans">
               {currentUserRole === UserRole.HEAD_OFFICE && (
                 <>
-                  <button onClick={() => setActiveTab("admin")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>👥 {isAmharic ? "የሰራተኞች አስተዳደር" : "Roster & Employee Hub"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
-                  <button onClick={() => setActiveTab("predictions")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>🔮 {isAmharic ? "አይአይ ትንበያ ቁጥጥር" : "AI Forecast & Productivity Engine"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
-                  <button onClick={() => setActiveTab("auditLog")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>🛡️ {isAmharic ? "የደህንነት ኦዲት መዝገብ" : "System Audit Trail"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
+                  {(!hasAccess || hasAccess("admin")) && (
+                    <button onClick={() => setActiveTab("admin")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>👥 {isAmharic ? "የሰራተኞች አስተዳደር" : "Roster & Employee Hub"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
+                  {(!hasAccess || hasAccess("predictions")) && (
+                    <button onClick={() => setActiveTab("predictions")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>🔮 {isAmharic ? "አይአይ ትንበያ ቁጥጥር" : "AI Forecast & Productivity Engine"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
+                  {(!hasAccess || hasAccess("auditLog")) && (
+                    <button onClick={() => setActiveTab("auditLog")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>🛡️ {isAmharic ? "የደህንነት ኦዲት መዝገብ" : "System Audit Trail"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
                 </>
               )}
               {currentUserRole === UserRole.TIME_KEEPER && (
                 <>
-                  <button onClick={() => setActiveTab("attendance")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>⏰ {isAmharic ? "የዕለት ሰራተኞች መገኘት" : "Worker Attendance Registers"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
-                  <button onClick={() => setActiveTab("performance")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>🏆 {isAmharic ? "የስራ ውጤት ግምገማ" : "Worker Performance Metrics"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
-                  <button onClick={() => setActiveTab("auditLog")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>🛡️ {isAmharic ? "የደህንነት ኦዲት መዝገብ" : "System Audit Trail"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
+                  {(!hasAccess || hasAccess("attendance")) && (
+                    <button onClick={() => setActiveTab("attendance")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>⏰ {isAmharic ? "የዕለት ሰራተኞች መገኘት" : "Worker Attendance Registers"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
+                  {(!hasAccess || hasAccess("performance")) && (
+                    <button onClick={() => setActiveTab("performance")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>🏆 {isAmharic ? "የስራ ውጤት ግምገማ" : "Worker Performance Metrics"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
+                  {(!hasAccess || hasAccess("auditLog")) && (
+                    <button onClick={() => setActiveTab("auditLog")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>🛡️ {isAmharic ? "የደህንነት ኦዲት መዝገብ" : "System Audit Trail"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
                 </>
               )}
               {currentUserRole === UserRole.TEAM_LEADER && (
@@ -601,38 +613,50 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       <ChevronRight size={12} className="text-slate-400" />
                     </button>
                   )}
-                  <button onClick={() => setActiveTab("progress")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>🏗️ {isAmharic ? "የእለት ፓነል ስራ ምዝገባ" : "Log Daily Panel Progress"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
-                  <button onClick={() => setActiveTab("safetyQuality")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>⚠️ {isAmharic ? "ደህንነት እና ጥራት ቁጥጥር" : "Formwork Defects & Snags"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
+                  {(!hasAccess || hasAccess("progress")) && (
+                    <button onClick={() => setActiveTab("progress")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>🏗️ {isAmharic ? "የእለት ፓነል ስራ ምዝገባ" : "Log Daily Panel Progress"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
+                  {(!hasAccess || hasAccess("safetyQuality")) && (
+                    <button onClick={() => setActiveTab("safetyQuality")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>⚠️ {isAmharic ? "ደህንነት እና ጥራት ቁጥጥር" : "Formwork Defects & Snags"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
                 </>
               )}
               {currentUserRole === UserRole.GANG_CHIEF && (
                 <>
-                  <button onClick={() => setActiveTab("progress")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>🏗️ {isAmharic ? "የእለት ፓነል ገጠማ ቁጥር" : "Log Daily Panel Output"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
-                  <button onClick={() => setActiveTab("safetyQuality")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>⚠️ {isAmharic ? "የጥራት ጉድለቶችን መመዝገብ" : "Log Site Defect Snags"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
+                  {(!hasAccess || hasAccess("progress")) && (
+                    <button onClick={() => setActiveTab("progress")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>🏗️ {isAmharic ? "የእለት ፓነል ገጠማ ቁጥር" : "Log Daily Panel Output"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
+                  {(!hasAccess || hasAccess("safetyQuality")) && (
+                    <button onClick={() => setActiveTab("safetyQuality")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>⚠️ {isAmharic ? "የጥራት ጉድለቶችን መመዝገብ" : "Log Site Defect Snags"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
                 </>
               )}
               {currentUserRole === UserRole.WORKER && (
                 <>
-                  <button onClick={() => setActiveTab("attendance")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>⏰ {isAmharic ? "የእኔ መገኘት ሰሌዳ" : "My Clock-In Logs"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
-                  <button onClick={() => setActiveTab("progress")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
-                    <span>🏗️ {isAmharic ? "የተመደብኩበት ዞን ማሳያ" : "My Scaffolding Zone Assignment"}</span>
-                    <ChevronRight size={12} className="text-slate-400" />
-                  </button>
+                  {(!hasAccess || hasAccess("attendance")) && (
+                    <button onClick={() => setActiveTab("attendance")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>⏰ {isAmharic ? "የእኔ መገኘት ሰሌዳ" : "My Clock-In Logs"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
+                  {(!hasAccess || hasAccess("progress")) && (
+                    <button onClick={() => setActiveTab("progress")} className="w-full text-left px-3 py-2 bg-white hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 flex items-center justify-between cursor-pointer">
+                      <span>🏗️ {isAmharic ? "የተመደብኩበት ዞን ማሳያ" : "My Scaffolding Zone Assignment"}</span>
+                      <ChevronRight size={12} className="text-slate-400" />
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -980,14 +1004,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
               <p className="text-xs text-slate-500">{isAmharic ? "ባለፉት 5 ቀናት የተገጠመው የፓነል ብዛት ማሳያ (መዝገቡን ለመክፈት ቻርቱን ይጫኑ)" : "Number of panels locked per day (Click chart to open full panel log)"}</p>
             </div>
-            <button 
-              onClick={() => setActiveTab("formworkManagement")}
-              className="flex items-center space-x-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-medium transition-colors shadow-sm"
-              title={isAmharic ? "ወደ የፓነል ማኔጅመንት መዝገብ ይለፉ" : "Go to Formwork Panel Management"}
-            >
-              <span>{isAmharic ? "ዝርዝር መዝገብ" : "View Inventory"}</span>
-              <ChevronRight size={14} />
-            </button>
+            {(!hasAccess || hasAccess("formworkManagement")) && (
+              <button 
+                onClick={() => setActiveTab("formworkManagement")}
+                className="flex items-center space-x-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-medium transition-colors shadow-sm"
+                title={isAmharic ? "ወደ የፓነል ማኔጅመንት መዝገብ ይለፉ" : "Go to Formwork Panel Management"}
+              >
+                <span>{isAmharic ? "ዝርዝር መዝገብ" : "View Inventory"}</span>
+                <ChevronRight size={14} />
+              </button>
+            )}
           </div>
 
           {/* Scale Legend Explanation Banner */}
@@ -1000,19 +1026,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   : `Top scale (${maxPanels} Panels) = Peak daily assembly in 5 days | Mid scale (${Math.round(maxPanels / 2)} Panels) = 50% midpoint indicator`}
               </span>
             </div>
-            <button 
-              onClick={() => setActiveTab("warehouseSiteStore")}
-              className="text-xs text-red-600 hover:text-red-700 font-bold underline ml-2 whitespace-nowrap"
-            >
-              {isAmharic ? "የመጋዘን ስቶክ" : "Warehouse Stock"}
-            </button>
+            {(!hasAccess || hasAccess("warehouseSiteStore")) && (
+              <button 
+                onClick={() => setActiveTab("warehouseSiteStore")}
+                className="text-xs text-red-600 hover:text-red-700 font-bold underline ml-2 whitespace-nowrap"
+              >
+                {isAmharic ? "የመጋዘን ስቶክ" : "Warehouse Stock"}
+              </button>
+            )}
           </div>
 
           {/* Interactive SVG Custom Chart */}
           <div 
-            className="relative h-48 w-full flex items-end justify-between px-2 pt-4 border-b border-slate-100 cursor-pointer group/chart"
-            onClick={() => setActiveTab("formworkManagement")}
-            title={isAmharic ? "የፓነል ዝርዝር መዝገብ ለመክፈት እዚህ ይጫኑ" : "Click anywhere on chart to open panel inventory"}
+            className={`relative h-48 w-full flex items-end justify-between px-2 pt-4 border-b border-slate-100 ${(!hasAccess || hasAccess("formworkManagement")) ? "cursor-pointer group/chart" : ""}`}
+            onClick={() => {
+              if (!hasAccess || hasAccess("formworkManagement")) {
+                setActiveTab("formworkManagement");
+              }
+            }}
+            title={(!hasAccess || hasAccess("formworkManagement")) ? (isAmharic ? "የፓነል ዝርዝር መዝገብ ለመክፈት እዚህ ይጫኑ" : "Click anywhere on chart to open panel inventory") : undefined}
           >
             {/* Guide gridlines */}
             <div className="absolute inset-0 flex flex-col justify-between pointer-events-none text-[10px] text-slate-400 font-mono">
@@ -1036,10 +1068,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
               return (
                 <div 
                   key={index} 
-                  className="relative flex flex-col items-center flex-1 group z-10 cursor-pointer"
+                  className={`relative flex flex-col items-center flex-1 group z-10 ${(!hasAccess || hasAccess("formworkManagement")) ? "cursor-pointer" : ""}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setActiveTab("formworkManagement");
+                    if (!hasAccess || hasAccess("formworkManagement")) {
+                      setActiveTab("formworkManagement");
+                    }
                   }}
                 >
                   {/* Tooltip on hover */}
@@ -1048,13 +1082,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </div>
                   {/* Visual Bar */}
                   <div 
-                    className="w-10 bg-slate-800 group-hover:bg-red-600 group-hover:scale-105 rounded-t-lg transition-all duration-200 shadow-sm cursor-pointer"
+                    className={`w-10 bg-slate-800 group-hover:bg-red-600 group-hover:scale-105 rounded-t-lg transition-all duration-200 shadow-sm ${(!hasAccess || hasAccess("formworkManagement")) ? "cursor-pointer" : ""}`}
                     style={{ height: barHeight }}
                   ></div>
                   <button 
                     onClick={(e) => {
                       e.stopPropagation();
-                      setActiveTab("formworkManagement");
+                      if (!hasAccess || hasAccess("formworkManagement")) {
+                        setActiveTab("formworkManagement");
+                      }
                     }}
                     className="text-[11px] font-bold text-slate-600 group-hover:text-red-600 mt-2 font-mono transition-colors hover:underline"
                   >
@@ -1169,13 +1205,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <Award className="text-yellow-500" size={20} />
               <span>{t("Top Performing Workers")}</span>
             </h2>
-            <button 
-              onClick={() => setActiveTab("performance")}
-              className="text-xs text-red-600 hover:text-red-700 font-semibold flex items-center space-x-1"
-            >
-              <span>{isAmharic ? "ሁሉንም አሳይ" : "View All"}</span>
-              <ChevronRight size={14} />
-            </button>
+            {(!hasAccess || hasAccess("performance")) && (
+              <button 
+                onClick={() => setActiveTab("performance")}
+                className="text-xs text-red-600 hover:text-red-700 font-semibold flex items-center space-x-1"
+              >
+                <span>{isAmharic ? "ሁሉንም አሳይ" : "View All"}</span>
+                <ChevronRight size={14} />
+              </button>
+            )}
           </div>
 
           <div className="divide-y divide-slate-100">
@@ -1212,13 +1250,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <Activity className="text-blue-500" size={20} />
               <span>{t("Top Performing Teams")}</span>
             </h2>
-            <button 
-              onClick={() => setActiveTab("performance")}
-              className="text-xs text-red-600 hover:text-red-700 font-semibold flex items-center space-x-1"
-            >
-              <span>{isAmharic ? "ሁሉንም አሳይ" : "View All"}</span>
-              <ChevronRight size={14} />
-            </button>
+            {(!hasAccess || hasAccess("performance")) && (
+              <button 
+                onClick={() => setActiveTab("performance")}
+                className="text-xs text-red-600 hover:text-red-700 font-semibold flex items-center space-x-1"
+              >
+                <span>{isAmharic ? "ሁሉንም አሳይ" : "View All"}</span>
+                <ChevronRight size={14} />
+              </button>
+            )}
           </div>
 
           <div className="divide-y divide-slate-100">

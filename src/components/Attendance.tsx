@@ -1,4 +1,5 @@
-import React, { useState, useRef, useMemo } from "react";
+import React, { useState, useRef, useMemo, useEffect } from "react";
+import { canAccessAttendanceSubTab, AttendanceSubTabId } from "../config/navigationAccess";
 import { 
   Fingerprint, 
   ScanLine, 
@@ -84,6 +85,12 @@ export const Attendance: React.FC<AttendanceProps> = ({
 }) => {
   // Navigation tabs inside Employee Management Hub
   const [activeSubTab, setActiveSubTab] = useState<"directory" | "register" | "attendance_table" | "performance_table" | "clock_in" | "overtime_reports" | "biometric_enrollment" | "break_exceptions" | "smart_payroll" | "daily_reports" | "security_rbac">("daily_reports");
+
+  useEffect(() => {
+    if (!canAccessAttendanceSubTab(currentUserRole, activeSubTab as AttendanceSubTabId)) {
+      setActiveSubTab("daily_reports");
+    }
+  }, [currentUserRole, activeSubTab]);
 
   // Master Prompt RBAC Access Control Permissions State
   const [authorizedRoles, setAuthorizedRoles] = useState<UserRole[]>([
@@ -1104,39 +1111,45 @@ export const Attendance: React.FC<AttendanceProps> = ({
 
         {/* Sub Navigation Bar inside Attendance Tab */}
         <div className="flex items-center overflow-x-auto gap-2 border-t border-slate-100 mt-4 pt-4 scrollbar-none">
-          <button
-            onClick={() => setActiveSubTab("daily_reports")}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
-              activeSubTab === "daily_reports" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            <FileText size={14} className="text-blue-500" />
-            <span>{isAmharic ? "ዕለታዊ የመገኘት ሪፖርቶች" : "Daily Attendance Reports Hub"}</span>
-            <span className="bg-blue-600 text-white text-[9px] px-1.5 py-0.5 rounded-full font-mono">8 Reports</span>
-          </button>
+          {canAccessAttendanceSubTab(currentUserRole, "daily_reports") && (
+            <button
+              onClick={() => setActiveSubTab("daily_reports")}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
+                activeSubTab === "daily_reports" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <FileText size={14} className="text-blue-500" />
+              <span>{isAmharic ? "ዕለታዊ የመገኘት ሪፖርቶች" : "Daily Attendance Reports Hub"}</span>
+              <span className="bg-blue-600 text-white text-[9px] px-1.5 py-0.5 rounded-full font-mono">8 Reports</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveSubTab("security_rbac")}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
-              activeSubTab === "security_rbac" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            <ShieldCheck size={14} className="text-red-500" />
-            <span>{isAmharic ? "ደህንነትና የመዳረሻ ፍቃዶች" : "Access Control & Security"}</span>
-          </button>
+          {canAccessAttendanceSubTab(currentUserRole, "security_rbac") && (
+            <button
+              onClick={() => setActiveSubTab("security_rbac")}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
+                activeSubTab === "security_rbac" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <ShieldCheck size={14} className="text-red-500" />
+              <span>{isAmharic ? "ደህንነትና የመዳረሻ ፍቃዶች" : "Access Control & Security"}</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveSubTab("directory")}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
-              activeSubTab === "directory" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            <Folder size={14} />
-            <span>{isAmharic ? "የሰራተኞች ዝርዝር ማህደር" : "Employee Directory"}</span>
-            <span className="bg-red-500 text-white text-[9px] px-1.5 py-0.5 rounded-full">{filteredDirectoryWorkers.length}</span>
-          </button>
+          {canAccessAttendanceSubTab(currentUserRole, "directory") && (
+            <button
+              onClick={() => setActiveSubTab("directory")}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
+                activeSubTab === "directory" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <Folder size={14} />
+              <span>{isAmharic ? "የሰራተኞች ዝርዝር ማህደር" : "Employee Directory"}</span>
+              <span className="bg-red-500 text-white text-[9px] px-1.5 py-0.5 rounded-full">{filteredDirectoryWorkers.length}</span>
+            </button>
+          )}
 
-          {(currentUserRole === UserRole.TIME_KEEPER || currentUserRole === UserRole.HEAD_OFFICE) && (
+          {canAccessAttendanceSubTab(currentUserRole, "register") && (
             <button
               onClick={() => setActiveSubTab("register")}
               className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
@@ -1148,7 +1161,7 @@ export const Attendance: React.FC<AttendanceProps> = ({
             </button>
           )}
 
-          {(currentUserRole === UserRole.TIME_KEEPER || currentUserRole === UserRole.HEAD_OFFICE) && (
+          {canAccessAttendanceSubTab(currentUserRole, "biometric_enrollment") && (
             <button
               onClick={() => setActiveSubTab("biometric_enrollment")}
               className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
@@ -1165,65 +1178,77 @@ export const Attendance: React.FC<AttendanceProps> = ({
             </button>
           )}
 
-          <button
-            onClick={() => setActiveSubTab("attendance_table")}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
-              activeSubTab === "attendance_table" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            <Clock size={14} />
-            <span>{isAmharic ? "የእለት መገኘት ቁጥጥር" : "Daily Attendance Sheets"}</span>
-          </button>
+          {canAccessAttendanceSubTab(currentUserRole, "attendance_table") && (
+            <button
+              onClick={() => setActiveSubTab("attendance_table")}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
+                activeSubTab === "attendance_table" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <Clock size={14} />
+              <span>{isAmharic ? "የእለት መገኘት ቁጥጥር" : "Daily Attendance Sheets"}</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveSubTab("performance_table")}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
-              activeSubTab === "performance_table" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            <Star size={14} />
-            <span>{isAmharic ? "የእለት የውጤት ግምገማ" : "Daily Performance Ledger"}</span>
-          </button>
+          {canAccessAttendanceSubTab(currentUserRole, "performance_table") && (
+            <button
+              onClick={() => setActiveSubTab("performance_table")}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
+                activeSubTab === "performance_table" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <Star size={14} />
+              <span>{isAmharic ? "የእለት የውጤት ግምገማ" : "Daily Performance Ledger"}</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveSubTab("clock_in")}
-            className={`px-4 py-2 text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer border border-red-100 ${
-              activeSubTab === "clock_in" ? "bg-red-600 text-white border-red-600" : ""
-            }`}
-          >
-            <Fingerprint size={14} />
-            <span>{isAmharic ? "ባዮሜትሪክ መግቢያ/መውጫ" : "Biometric Clock In/Out"}</span>
-          </button>
+          {canAccessAttendanceSubTab(currentUserRole, "clock_in") && (
+            <button
+              onClick={() => setActiveSubTab("clock_in")}
+              className={`px-4 py-2 text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer border border-red-100 ${
+                activeSubTab === "clock_in" ? "bg-red-600 text-white border-red-600" : ""
+              }`}
+            >
+              <Fingerprint size={14} />
+              <span>{isAmharic ? "ባዮሜትሪክ መግቢያ/መውጫ" : "Biometric Clock In/Out"}</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveSubTab("overtime_reports")}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
-              activeSubTab === "overtime_reports" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            <FileSpreadsheet size={14} />
-            <span>{isAmharic ? "የትርፍ ሰዓት ሪፖርቶች" : "Overtime Reports Desk"}</span>
-          </button>
+          {canAccessAttendanceSubTab(currentUserRole, "overtime_reports") && (
+            <button
+              onClick={() => setActiveSubTab("overtime_reports")}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
+                activeSubTab === "overtime_reports" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <FileSpreadsheet size={14} />
+              <span>{isAmharic ? "የትርፍ ሰዓት ሪፖርቶች" : "Overtime Reports Desk"}</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveSubTab("break_exceptions")}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
-              activeSubTab === "break_exceptions" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            <ShieldCheck size={14} className="text-emerald-500" />
-            <span>{isAmharic ? "ስማርት መገኘት እና የልዩነት ሪፖርት ቁጥጥር" : "Smart Attendance & Exceptions"}</span>
-          </button>
+          {canAccessAttendanceSubTab(currentUserRole, "break_exceptions") && (
+            <button
+              onClick={() => setActiveSubTab("break_exceptions")}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
+                activeSubTab === "break_exceptions" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <ShieldCheck size={14} className="text-emerald-500" />
+              <span>{isAmharic ? "ስማርት መገኘት እና የልዩነት ሪፖርት ቁጥጥር" : "Smart Attendance & Exceptions"}</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveSubTab("smart_payroll")}
-            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
-              activeSubTab === "smart_payroll" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            <Database size={14} className="text-red-500 animate-pulse" />
-            <span>{isAmharic ? "ስማርት የደመወዝ፣ ትርፍ ሰዓትና ቅጣት ቁጥጥር" : "Smart Payroll & Overtime"}</span>
-          </button>
+          {canAccessAttendanceSubTab(currentUserRole, "smart_payroll") && (
+            <button
+              onClick={() => setActiveSubTab("smart_payroll")}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 shrink-0 cursor-pointer ${
+                activeSubTab === "smart_payroll" ? "bg-slate-900 text-white shadow-sm" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <Database size={14} className="text-red-500 animate-pulse" />
+              <span>{isAmharic ? "ስማርት የደመወዝ፣ ትርፍ ሰዓትና ቅጣት ቁጥጥር" : "Smart Payroll & Overtime"}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -3655,7 +3680,7 @@ export const Attendance: React.FC<AttendanceProps> = ({
         />
       )}
 
-      {activeSubTab === "security_rbac" && (
+      {activeSubTab === "security_rbac" && canAccessAttendanceSubTab(currentUserRole, "security_rbac") && (
         <AttendanceSecurityRbacHub
           currentUserRole={currentUserRole}
           isAmharic={isAmharic}
@@ -3677,7 +3702,7 @@ export const Attendance: React.FC<AttendanceProps> = ({
         />
       )}
 
-      {activeSubTab === "smart_payroll" && (
+      {activeSubTab === "smart_payroll" && canAccessAttendanceSubTab(currentUserRole, "smart_payroll") && (
         <PayrollHub
           workers={workers}
           attendance={attendance}

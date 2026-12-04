@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { canAccessFinanceErp } from "../../config/financeAccess";
+import { canAccessHrmSubTab } from "../../config/navigationAccess";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -208,10 +209,15 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
 
   const [activeTab, setActiveTab] = useState<HrmSubTab>(initialSubTab || "dashboard");
   useEffect(() => {
-    if (initialSubTab) {
+    if (initialSubTab && canAccessHrmSubTab(currentUserRole, initialSubTab)) {
       setActiveTab(initialSubTab);
     }
-  }, [initialSubTab]);
+  }, [initialSubTab, currentUserRole]);
+  useEffect(() => {
+    if (!canAccessHrmSubTab(currentUserRole, activeTab)) {
+      setActiveTab("dashboard");
+    }
+  }, [currentUserRole, activeTab]);
   const [banner, setBanner] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
   const [revealPii, setRevealPii] = useState(false);
 
@@ -2526,6 +2532,11 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
   // 4. PAYROLL, ETHIOPIAN TAX/PENSION & LOANS STATE
   // ============================================================
   const [payrollSubView, setPayrollSubView] = useState<"runs" | "structures" | "tax" | "loans">("runs");
+  useEffect(() => {
+    if (perms.isEmployee && (payrollSubView === "structures" || payrollSubView === "tax")) {
+      setPayrollSubView("runs");
+    }
+  }, [perms.isEmployee, payrollSubView]);
   const [payPeriodInput, setPayPeriodInput] = useState(() => new Date().toISOString().slice(0, 7));
   const [payProjectScope, setPayProjectScope] = useState("ALL");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -3106,7 +3117,9 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
               icon: FileSpreadsheet,
             },
           ] as { id: HrmSubTab; label: string; icon: any }[]
-        ).map((tab) => {
+        )
+          .filter((tab) => canAccessHrmSubTab(currentUserRole, tab.id))
+          .map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (
@@ -6937,7 +6950,9 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                   label: isAmharic ? `ቅድሚያ ደመወዝ እና ብድር (${loans.length})` : `Salary Advances & Loans (${loans.length})`,
                 },
               ] as const
-            ).map((s) => (
+            )
+              .filter((s) => !perms.isEmployee || s.id === "runs" || s.id === "loans")
+              .map((s) => (
               <button
                 key={s.id}
                 onClick={() => setPayrollSubView(s.id)}
@@ -7836,7 +7851,13 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                   { id: "hr-approval", label: "HR Approval Report" },
                   { id: "biometric-device-sync", label: "Biometric Device Sync" },
                 ] as { id: HrmReportKind; label: string }[]
-              ).map((r) => (
+              )
+                .filter(
+                  (r) =>
+                    perms.canViewPayrollAmounts ||
+                    (r.id !== "payroll" && r.id !== "project-labor" && r.id !== "payment-history")
+                )
+                .map((r) => (
                 <button
                   key={r.id}
                   onClick={() => setSelectedReport(r.id)}

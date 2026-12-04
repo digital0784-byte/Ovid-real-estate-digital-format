@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { DbService } from "../services/db";
 import { blockedAsSimulation } from "../config/features";
+import { canAccessEnterpriseErpSubTab, getAllowedEnterpriseSubTabs } from "../config/navigationAccess";
 import { db, isFirebaseReady } from "../firebase";
 import { collection, onSnapshot } from "firebase/firestore";
 import { ProcurementWorkflowHub } from "./ProcurementWorkflowHub";
@@ -91,7 +92,19 @@ export const EnterpriseErpHub: React.FC<EnterpriseErpHubProps> = ({
   onLogAction
 }) => {
   const currentAdminName = currentUserProfile?.displayName || "System Admin";
-  const [activeSubTab, setActiveSubTab] = useState<string>("executive");
+  const allowedOperationsSubTabs = useMemo(
+    () => getAllowedEnterpriseSubTabs(currentUserRole, "operations"),
+    [currentUserRole]
+  );
+  const allowedEnterpriseSubTabs = useMemo(
+    () => getAllowedEnterpriseSubTabs(currentUserRole, "enterprise"),
+    [currentUserRole]
+  );
+  const [activeSubTab, setActiveSubTab] = useState<string>(
+    () => getAllowedEnterpriseSubTabs(currentUserRole, "operations")[0] ||
+      getAllowedEnterpriseSubTabs(currentUserRole, "enterprise")[0] ||
+      "executive"
+  );
 
   // --- FLUTTER & AI ENGINE SIMULATION STATE ---
   const [selectedMobileApp, setSelectedMobileApp] = useState<string>("Head Office App");
@@ -547,6 +560,21 @@ export const EnterpriseErpHub: React.FC<EnterpriseErpHubProps> = ({
 
   // --- PHASE 2 STATE VARIABLES ---
   const [erpCategory, setErpCategory] = useState<"operations" | "enterprise">("operations");
+
+  useEffect(() => {
+    if (canAccessEnterpriseErpSubTab(currentUserRole, activeSubTab)) return;
+    if (erpCategory === "operations" && allowedOperationsSubTabs.length > 0) {
+      setActiveSubTab(allowedOperationsSubTabs[0]);
+    } else if (erpCategory === "enterprise" && allowedEnterpriseSubTabs.length > 0) {
+      setActiveSubTab(allowedEnterpriseSubTabs[0]);
+    } else if (allowedOperationsSubTabs.length > 0) {
+      setErpCategory("operations");
+      setActiveSubTab(allowedOperationsSubTabs[0]);
+    } else if (allowedEnterpriseSubTabs.length > 0) {
+      setErpCategory("enterprise");
+      setActiveSubTab(allowedEnterpriseSubTabs[0]);
+    }
+  }, [currentUserRole, activeSubTab, erpCategory, allowedOperationsSubTabs, allowedEnterpriseSubTabs]);
 
   // Req 14: Digital Site Diary
   const [diaryLogs, setDiaryLogs] = useState([
@@ -1363,303 +1391,365 @@ export const EnterpriseErpHub: React.FC<EnterpriseErpHubProps> = ({
 
       {/* ERP Suite Category Switcher */}
       <div className="flex bg-slate-950 p-1.5 rounded-xl border border-slate-800 gap-1">
-        <button
-          onClick={() => {
-            setErpCategory("operations");
-            setActiveSubTab("executive");
-          }}
-          className={`flex-1 py-2.5 rounded-lg text-center text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            erpCategory === "operations" 
-              ? "bg-slate-800 text-white border-b-2 border-red-500 shadow-md animate-none" 
-              : "text-slate-400 hover:text-white hover:bg-slate-900"
-          }`}
-        >
-          <Layers size={14} className="text-red-500" />
-          <span>{isAmharic ? "ክፍል 1: የግንባታ ስራዎች ቁጥጥር" : "Phase 1: Project Operations"}</span>
-        </button>
-        <button
-          onClick={() => {
-            setErpCategory("enterprise");
-            setActiveSubTab("siteDiary");
-          }}
-          className={`flex-1 py-2.5 rounded-lg text-center text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            erpCategory === "enterprise" 
-              ? "bg-slate-800 text-white border-b-2 border-red-500 shadow-md animate-none" 
-              : "text-slate-400 hover:text-white hover:bg-slate-900"
-          }`}
-        >
-          <Sliders size={14} className="text-red-500" />
-          <span>{isAmharic ? "ክፍል 2: የላቀ ኢንተርፕራይዝ ERP ስብስብ" : "Phase 2: Advanced Enterprise"}</span>
-        </button>
+        {allowedOperationsSubTabs.length > 0 && (
+          <button
+            onClick={() => {
+              setErpCategory("operations");
+              setActiveSubTab(allowedOperationsSubTabs[0] || "executive");
+            }}
+            className={`flex-1 py-2.5 rounded-lg text-center text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              erpCategory === "operations" 
+                ? "bg-slate-800 text-white border-b-2 border-red-500 shadow-md animate-none" 
+                : "text-slate-400 hover:text-white hover:bg-slate-900"
+            }`}
+          >
+            <Layers size={14} className="text-red-500" />
+            <span>{isAmharic ? "ክፍል 1: የግንባታ ስራዎች ቁጥጥር" : "Phase 1: Project Operations"}</span>
+          </button>
+        )}
+        {allowedEnterpriseSubTabs.length > 0 && (
+          <button
+            onClick={() => {
+              setErpCategory("enterprise");
+              setActiveSubTab(allowedEnterpriseSubTabs[0] || "siteDiary");
+            }}
+            className={`flex-1 py-2.5 rounded-lg text-center text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              erpCategory === "enterprise" 
+                ? "bg-slate-800 text-white border-b-2 border-red-500 shadow-md animate-none" 
+                : "text-slate-400 hover:text-white hover:bg-slate-900"
+            }`}
+          >
+            <Sliders size={14} className="text-red-500" />
+            <span>{isAmharic ? "ክፍል 2: የላቀ ኢንተርፕራይዝ ERP ስብስብ" : "Phase 2: Advanced Enterprise"}</span>
+          </button>
+        )}
       </div>
 
-      {/* Enterprise Sub-Navigation Grid (Category Aware) */}
+      {/* Enterprise Sub-Navigation Grid (Category Aware, Role-Filtered) */}
       {erpCategory === "operations" ? (
         <div className="bg-slate-900 p-2 rounded-xl overflow-x-auto whitespace-nowrap scrollbar-none border border-slate-800 flex items-center space-x-1">
-          <button
-            onClick={() => setActiveSubTab("executive")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "executive" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Activity size={14} />
-            <span>{isAmharic ? "ዋና ሰሌዳ" : "Executive Dashboard"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("materials")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "materials" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Boxes size={14} />
-            <span>{isAmharic ? "ማቴሪያልና መጋዘን" : "Material & Warehouse"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("equipment")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "equipment" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Truck size={14} />
-            <span>{isAmharic ? "ማሽነሪና መሳሪያዎች" : "Equipment Hub"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("procurement")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "procurement" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <ShoppingCart size={14} />
-            <span>{isAmharic ? "የግዢ አስተዳደር" : "Procurement"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("safety")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "safety" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <ShieldCheck size={14} />
-            <span>{isAmharic ? "ደህንነት (HSE)" : "Safety (HSE)"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("quality")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "quality" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <CheckSquare size={14} />
-            <span>{isAmharic ? "የጥራት ቁጥጥር" : "Quality Control"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("concrete")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "concrete" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Droplet size={14} />
-            <span>{isAmharic ? "ኮንክሪት ፍሰት" : "Concrete Management"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("documents")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "documents" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <FileSpreadsheet size={14} />
-            <span>{isAmharic ? "ሰነዶች ማዕከል" : "Document System"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("communication")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "communication" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <MessageSquare size={14} />
-            <span>{isAmharic ? "ውይይት ማዕከል" : "Communication"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("feedback")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "feedback" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Star size={14} />
-            <span>{isAmharic ? "ግብረመልስና ሲኤክስ" : "Feedback & CX"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("client")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "client" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Eye size={14} />
-            <span>{isAmharic ? "ደንበኛ/አማካሪ" : "Client Portal"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("twin")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "twin" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Layers size={14} />
-            <span>{isAmharic ? "ዲጂታል መንታ" : "AI Digital Twin"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("intelligence")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "intelligence" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Cpu size={14} />
-            <span>{isAmharic ? "አይአይ ኢንተለጀንስ" : "System Intelligence"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("cloud")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "cloud" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Cloud size={14} />
-            <span>{isAmharic ? "ክላውድ ኢንፍራ" : "Cloud Infrastructure"}</span>
-          </button>
+          {canAccessEnterpriseErpSubTab(currentUserRole, "executive") && (
+            <button
+              onClick={() => setActiveSubTab("executive")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "executive" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Activity size={14} />
+              <span>{isAmharic ? "ዋና ሰሌዳ" : "Executive Dashboard"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "materials") && (
+            <button
+              onClick={() => setActiveSubTab("materials")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "materials" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Boxes size={14} />
+              <span>{isAmharic ? "ማቴሪያልና መጋዘን" : "Material & Warehouse"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "equipment") && (
+            <button
+              onClick={() => setActiveSubTab("equipment")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "equipment" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Truck size={14} />
+              <span>{isAmharic ? "ማሽነሪና መሳሪያዎች" : "Equipment Hub"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "procurement") && (
+            <button
+              onClick={() => setActiveSubTab("procurement")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "procurement" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <ShoppingCart size={14} />
+              <span>{isAmharic ? "የግዢ አስተዳደር" : "Procurement"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "safety") && (
+            <button
+              onClick={() => setActiveSubTab("safety")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "safety" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <ShieldCheck size={14} />
+              <span>{isAmharic ? "ደህንነት (HSE)" : "Safety (HSE)"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "quality") && (
+            <button
+              onClick={() => setActiveSubTab("quality")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "quality" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <CheckSquare size={14} />
+              <span>{isAmharic ? "የጥራት ቁጥጥር" : "Quality Control"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "concrete") && (
+            <button
+              onClick={() => setActiveSubTab("concrete")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "concrete" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Droplet size={14} />
+              <span>{isAmharic ? "ኮንክሪት ፍሰት" : "Concrete Management"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "documents") && (
+            <button
+              onClick={() => setActiveSubTab("documents")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "documents" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <FileSpreadsheet size={14} />
+              <span>{isAmharic ? "ሰነዶች ማዕከል" : "Document System"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "communication") && (
+            <button
+              onClick={() => setActiveSubTab("communication")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "communication" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <MessageSquare size={14} />
+              <span>{isAmharic ? "ውይይት ማዕከል" : "Communication"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "feedback") && (
+            <button
+              onClick={() => setActiveSubTab("feedback")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "feedback" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Star size={14} />
+              <span>{isAmharic ? "ግብረመልስና ሲኤክስ" : "Feedback & CX"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "client") && (
+            <button
+              onClick={() => setActiveSubTab("client")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "client" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Eye size={14} />
+              <span>{isAmharic ? "ደንበኛ/አማካሪ" : "Client Portal"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "twin") && (
+            <button
+              onClick={() => setActiveSubTab("twin")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "twin" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Layers size={14} />
+              <span>{isAmharic ? "ዲጂታል መንታ" : "AI Digital Twin"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "intelligence") && (
+            <button
+              onClick={() => setActiveSubTab("intelligence")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "intelligence" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Cpu size={14} />
+              <span>{isAmharic ? "አይአይ ኢንተለጀንስ" : "System Intelligence"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "cloud") && (
+            <button
+              onClick={() => setActiveSubTab("cloud")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "cloud" ? "bg-red-600 text-white shadow-md" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Cloud size={14} />
+              <span>{isAmharic ? "ክላውድ ኢንፍራ" : "Cloud Infrastructure"}</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="bg-slate-900 p-2 rounded-xl overflow-x-auto whitespace-nowrap scrollbar-none border border-slate-800 flex items-center space-x-1">
-          <button
-            onClick={() => setActiveSubTab("siteDiary")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "siteDiary" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <BookOpen size={14} />
-            <span>{isAmharic ? "የሳይት ማስታወሻ" : "Digital Site Diary"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("permits")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "permits" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <FileCheck size={14} />
-            <span>{isAmharic ? "የስራ ፈቃዶች" : "Work Permits"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("assets")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "assets" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <QrCode size={14} />
-            <span>{isAmharic ? "የንብረት ክትትል" : "Asset QR/RFID"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("maintenance")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "maintenance" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Wrench size={14} />
-            <span>{isAmharic ? "የጥገና ቁጥጥር" : "Maintenance"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("costs")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "costs" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <DollarSign size={14} />
-            <span>{isAmharic ? "ወጪ ቁጥጥር" : "Cost Control"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("aiRisks")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "aiRisks" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <ShieldAlert size={14} />
-            <span>{isAmharic ? "አይአይ ስጋት" : "AI Risk Management"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("environmental")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "environmental" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Leaf size={14} />
-            <span>{isAmharic ? "አካባቢ ጥበቃ" : "Environmental"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("training")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "training" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <GraduationCap size={14} />
-            <span>{isAmharic ? "ስልጠናና ብቃት" : "Training & Competency"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("peerPerformance")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "peerPerformance" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <CheckSquare size={14} />
-            <span>{isAmharic ? "የርስበርስ ብቃት መገምገሚያ" : "Peer Appraisal"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("multiProject")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "multiProject" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Briefcase size={14} />
-            <span>{isAmharic ? "መልቲ-ፕሮጀክቶች" : "Multi-Project"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("biDashboard")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "biDashboard" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <BarChart3 size={14} />
-            <span>{isAmharic ? "የንግድ ኢንተለጀንስ" : "BI Dashboard"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("apiIntegration")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "apiIntegration" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Network size={14} />
-            <span>{isAmharic ? "ኤፒአይ ማገናኛ" : "API Integration"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("disasterRecovery")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "disasterRecovery" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <DatabaseBackup size={14} />
-            <span>{isAmharic ? "አደጋ መቋቋም" : "DR & Backup"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("adminSettings")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "adminSettings" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Sliders size={14} />
-            <span>{isAmharic ? "ኢንተርፕራይዝ አድሚን" : "Administration"}</span>
-          </button>
-          <button
-            onClick={() => setActiveSubTab("flutterApps")}
-            className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === "flutterApps" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
-            }`}
-          >
-            <Smartphone size={14} />
-            <span>{isAmharic ? "ሞባይል አፖችና አይአይ" : "Flutter Apps & AI Engine"}</span>
-          </button>
+          {canAccessEnterpriseErpSubTab(currentUserRole, "siteDiary") && (
+            <button
+              onClick={() => setActiveSubTab("siteDiary")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "siteDiary" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <BookOpen size={14} />
+              <span>{isAmharic ? "የሳይት ማስታወሻ" : "Digital Site Diary"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "permits") && (
+            <button
+              onClick={() => setActiveSubTab("permits")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "permits" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <FileCheck size={14} />
+              <span>{isAmharic ? "የስራ ፈቃዶች" : "Work Permits"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "assets") && (
+            <button
+              onClick={() => setActiveSubTab("assets")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "assets" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <QrCode size={14} />
+              <span>{isAmharic ? "የንብረት ክትትል" : "Asset QR/RFID"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "maintenance") && (
+            <button
+              onClick={() => setActiveSubTab("maintenance")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "maintenance" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Wrench size={14} />
+              <span>{isAmharic ? "የጥገና ቁጥጥር" : "Maintenance"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "costs") && (
+            <button
+              onClick={() => setActiveSubTab("costs")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "costs" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <DollarSign size={14} />
+              <span>{isAmharic ? "ወጪ ቁጥጥር" : "Cost Control"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "aiRisks") && (
+            <button
+              onClick={() => setActiveSubTab("aiRisks")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "aiRisks" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <ShieldAlert size={14} />
+              <span>{isAmharic ? "አይአይ ስጋት" : "AI Risk Management"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "environmental") && (
+            <button
+              onClick={() => setActiveSubTab("environmental")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "environmental" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Leaf size={14} />
+              <span>{isAmharic ? "አካባቢ ጥበቃ" : "Environmental"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "training") && (
+            <button
+              onClick={() => setActiveSubTab("training")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "training" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <GraduationCap size={14} />
+              <span>{isAmharic ? "ስልጠናና ብቃት" : "Training & Competency"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "peerPerformance") && (
+            <button
+              onClick={() => setActiveSubTab("peerPerformance")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "peerPerformance" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <CheckSquare size={14} />
+              <span>{isAmharic ? "የርስበርስ ብቃት መገምገሚያ" : "Peer Appraisal"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "multiProject") && (
+            <button
+              onClick={() => setActiveSubTab("multiProject")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "multiProject" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Briefcase size={14} />
+              <span>{isAmharic ? "መልቲ-ፕሮጀክቶች" : "Multi-Project"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "biDashboard") && (
+            <button
+              onClick={() => setActiveSubTab("biDashboard")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "biDashboard" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <BarChart3 size={14} />
+              <span>{isAmharic ? "የንግድ ኢንተለጀንስ" : "BI Dashboard"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "apiIntegration") && (
+            <button
+              onClick={() => setActiveSubTab("apiIntegration")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "apiIntegration" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Network size={14} />
+              <span>{isAmharic ? "ኤፒአይ ማገናኛ" : "API Integration"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "disasterRecovery") && (
+            <button
+              onClick={() => setActiveSubTab("disasterRecovery")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "disasterRecovery" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <DatabaseBackup size={14} />
+              <span>{isAmharic ? "አደጋ መቋቋም" : "DR & Backup"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "adminSettings") && (
+            <button
+              onClick={() => setActiveSubTab("adminSettings")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "adminSettings" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Sliders size={14} />
+              <span>{isAmharic ? "ኢንተርፕራይዝ አድሚን" : "Administration"}</span>
+            </button>
+          )}
+          {canAccessEnterpriseErpSubTab(currentUserRole, "flutterApps") && (
+            <button
+              onClick={() => setActiveSubTab("flutterApps")}
+              className={`px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === "flutterApps" ? "bg-red-600 text-white shadow-md animate-none" : "text-slate-400 hover:text-white hover:bg-slate-800"
+              }`}
+            >
+              <Smartphone size={14} />
+              <span>{isAmharic ? "ሞባይል አፖችና አይአይ" : "Flutter Apps & AI Engine"}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -3782,7 +3872,7 @@ export const EnterpriseErpHub: React.FC<EnterpriseErpHubProps> = ({
       )}
 
       {/* --- REQ 18. COST CONTROL --- */}
-      {activeSubTab === "costs" && (
+      {activeSubTab === "costs" && canAccessEnterpriseErpSubTab(currentUserRole, "costs") && (
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
