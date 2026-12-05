@@ -27,11 +27,19 @@ export interface SeenHardwareDeviceHeartbeat {
   eventsReceivedCount: number;
 }
 
+export interface BiometricEventPersistence {
+  saveEvents(events: StagedBiometricEvent[]): Promise<void>;
+  loadPending(limit: number): Promise<StagedBiometricEvent[]>;
+  markCommitted(events: StagedBiometricEvent[]): Promise<void>;
+}
+
 export interface BiometricConnectorMiddlewareDeps {
   verifyAppCheck: (req: Request, res: Response, next: NextFunction) => any;
   requireAuth: (req: Request, res: Response, next: NextFunction) => any;
   requireActiveUser: (req: Request, res: Response, next: NextFunction) => any;
   getSharedKey?: () => string | undefined;
+  getAllowedSerials?: () => string | undefined;
+  persistence?: BiometricEventPersistence;
 }
 
 const VIEWER_ROLES = new Set([
@@ -74,6 +82,7 @@ export function createBiometricConnectorRouter(
   deps: BiometricConnectorMiddlewareDeps
 ): {
   router: Router;
+  whenReady: () => Promise<void>;
   getConnectorSnapshot: () => {
     stagedCount: number;
     pendingCount: number;
@@ -87,6 +96,54 @@ export function createBiometricConnectorRouter(
   const seenHandshakes = new Map<string, SeenHardwareDeviceHeartbeat>();
   let discardedTemplatePackets = 0;
 
+  const persistence = deps.persistence;
+  const persistWarn = (what: string, err: unknown) => {
+    console.warn(`[biometricPersistence:${what}]`, (err as any)?.message || err);
+  };
+
+  let hydrated: Promise<void>;
+  if (persistence) {
+    hydrated = Promise.resolve()
+      .then(() => persistence.loadPending(MAX_STAGED_EVENTS))
+      .then((rows) => {
+        if (!Array.isArray(rows) || rows.length === 0) return;
+        for (const row of rows) {
+          if (!row?.eventFingerprint || seenFingerprints.has(row.eventFingerprint)) continue;
+          seenFingerprints.add(row.eventFingerprint);
+          stagedQueue.push(row);
+        }
+        stagedQueue.sort((a, b) => String(a.receivedAt || "").localeCompare(String(b.receivedAt || "")));
+        while (stagedQueue.length > MAX_STAGED_EVENTS) {
+          const removed = stagedQueue.shift();
+          if (removed) {
+            seenFingerprints.delete(removed.eventFingerprint);
+          }
+        }
+      })
+      .catch((err) => {
+        persistWarn("load", err);
+      });
+  } else {
+    hydrated = Promise.resolve();
+  }
+
+  const getAllowedSerials = (): Set<string> => {
+    const raw = deps.getAllowedSerials ? deps.getAllowedSerials() : process.env.BIOMETRIC_ALLOWED_SERIALS;
+    const set = new Set<string>();
+    if (!raw) return set;
+    for (const part of raw.split(",")) {
+      const trimmed = part.trim().toUpperCase();
+      if (trimmed) set.add(trimmed);
+    }
+    return set;
+  };
+
+  const isSerialAllowed = (sn: string): boolean => {
+    const allowed = getAllowedSerials();
+    if (allowed.size === 0) return true;
+    return allowed.has(sn.trim().toUpperCase());
+  };
+
   const getSharedKey = () => (deps.getSharedKey ? deps.getSharedKey() : process.env.BIOMETRIC_CONNECTOR_SHARED_KEY)?.trim() || "";
 
   const recordHeartbeat = (
@@ -98,6 +155,7 @@ export function createBiometricConnectorRouter(
   ) => {
     const key = serialNumber.trim().toUpperCase();
     const prev = seenHandshakes.get(key);
+    if (!prev && seenHandshakes.size >= 500) return;
     seenHandshakes.set(key, {
       serialNumber: serialNumber.trim(),
       protocol,
@@ -131,6 +189,11 @@ export function createBiometricConnectorRouter(
         }
       }
     }
+    if (persistence && accepted.length > 0) {
+      Promise.resolve()
+        .then(() => persistence.saveEvents(accepted))
+        .catch((err) => persistWarn("save", err));
+    }
     return { accepted, duplicateCount };
   };
 
@@ -153,6 +216,9 @@ export function createBiometricConnectorRouter(
     const sn = String(req.query.SN || req.query.sn || "").trim();
     if (!sn || sn.length > 120) {
       return res.status(400).type("text/plain").send("ERROR: Missing SN");
+    }
+    if (!isSerialAllowed(sn)) {
+      return res.status(403).type("text/plain").send("ERROR: Device not registered");
     }
     const pushVer = String(req.query.pushver || "").trim() || undefined;
     recordHeartbeat(sn, "ADMS_PUSH_HTTP", "HANDSHAKE", pushVer, 0);
@@ -190,6 +256,9 @@ export function createBiometricConnectorRouter(
       const table = String(req.query.table || req.query.Table || "ATTLOG").trim().toUpperCase();
       if (!sn || sn.length > 120) {
         return res.status(400).type("text/plain").send("ERROR: Missing SN");
+      }
+      if (!isSerialAllowed(sn)) {
+        return res.status(403).type("text/plain").send("ERROR: Device not registered");
       }
 
       // Strictly block and discard biometric template/face/photo packets without storing them
@@ -232,6 +301,9 @@ export function createBiometricConnectorRouter(
       if (!sn || sn.length > 120) {
         return res.status(400).type("text/plain").send("ERROR: Missing SN");
       }
+      if (!isSerialAllowed(sn)) {
+        return res.status(403).type("text/plain").send("ERROR: Device not registered");
+      }
       recordHeartbeat(sn, "ADMS_PUSH_HTTP", "REGISTRY", undefined, 0);
       const registryCode = crypto.createHash("sha256").update(`OVID-${sn}`).digest("hex").slice(0, 12).toUpperCase();
       return res.status(200).type("text/plain").send(`RegistryCode=${registryCode}`);
@@ -240,7 +312,7 @@ export function createBiometricConnectorRouter(
 
   router.get("/iclock/getrequest", (req: Request, res: Response) => {
     const sn = String(req.query.SN || req.query.sn || "").trim();
-    if (sn) {
+    if (sn && isSerialAllowed(sn)) {
       recordHeartbeat(sn, "ADMS_PUSH_HTTP", "POLL", undefined, 0);
     }
     return res.status(200).type("text/plain").send("OK");
@@ -285,6 +357,9 @@ export function createBiometricConnectorRouter(
         pendingQueueCount,
         totalStagedCount: stagedQueue.length,
         discardedTemplatePackets,
+        admsTokenRequired: process.env.BIOMETRIC_ADMS_REQUIRE_TOKEN === "true",
+        serialAllowListActive: getAllowedSerials().size > 0,
+        durableStorage: Boolean(persistence),
       });
     }
   );
@@ -344,13 +419,20 @@ export function createBiometricConnectorRouter(
       const nowIso = new Date().toISOString();
       const actor = String((req as any).userProfile?.displayName || (req as any).authUser?.uid || role);
       let acknowledged = 0;
+      const ackedItems: StagedBiometricEvent[] = [];
       for (const evt of stagedQueue) {
         if (ids.has(evt.id) && !evt.committed) {
           evt.committed = true;
           evt.committedAt = nowIso;
           evt.committedBy = actor;
           acknowledged += 1;
+          ackedItems.push(evt);
         }
+      }
+      if (persistence && ackedItems.length > 0) {
+        Promise.resolve()
+          .then(() => persistence.markCommitted(ackedItems))
+          .catch((err) => persistWarn("ack", err));
       }
       return res.json({
         success: true,
@@ -408,6 +490,13 @@ export function createBiometricConnectorRouter(
         success: false,
         error: "missing_device_identifier",
         message: "deviceSerialNumber or deviceId is required.",
+      });
+    }
+    if (serialNumber && !isSerialAllowed(serialNumber)) {
+      return res.status(403).json({
+        success: false,
+        error: "device_not_registered",
+        message: "This device serial number is not in BIOMETRIC_ALLOWED_SERIALS.",
       });
     }
 
@@ -552,6 +641,7 @@ export function createBiometricConnectorRouter(
 
   return {
     router,
+    whenReady: () => hydrated,
     getConnectorSnapshot: () => ({
       stagedCount: stagedQueue.length,
       pendingCount: stagedQueue.filter((e) => !e.committed).length,

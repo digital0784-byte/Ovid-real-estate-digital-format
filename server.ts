@@ -9,7 +9,12 @@ import { getAppCheck } from "firebase-admin/app-check";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { TOTP, Secret } from "otpauth";
-import { createBiometricConnectorRouter } from "./src/server/biometricConnectorRouter";
+import {
+  createBiometricConnectorRouter,
+  type BiometricEventPersistence,
+  type StagedBiometricEvent,
+} from "./src/server/biometricConnectorRouter";
+import { createRateLimiter } from "./src/server/rateLimit";
 import { createWarehouseStoreRouter } from "./src/server/warehouseStoreRouter";
 import { createProcurementRouter } from "./src/server/procurementRouter";
 import { fetchUserProfileWithIdToken } from "./src/server/firestoreUserLookup";
@@ -66,6 +71,10 @@ const SENSITIVE_ROLES = new Set([
   "Section Head",
   "Finance Manager",
 ]);
+
+process.on("unhandledRejection", (reason: any) => {
+  console.error("[unhandledRejection]", reason?.message || reason);
+});
 
 // Initialize Firebase Admin SDK
 let adminApp: App | null = null;
@@ -1167,12 +1176,84 @@ Return a JSON object matching this schema exactly. Do NOT return markdown or wra
     }
   });
 
+  // Sliding-window rate limiters for device & enterprise API endpoints
+  app.use(
+    "/iclock",
+    createRateLimiter({
+      windowMs: 60 * 1000,
+      max: 240,
+      name: "iclock",
+      keyFn: (req) => `${req.ip}|${String(req.query.SN || req.query.sn || "")}`,
+    })
+  );
+  app.use(
+    "/api/biometric",
+    createRateLimiter({ windowMs: 60 * 1000, max: 120, name: "biometric" })
+  );
+  app.use(
+    "/api/warehouse",
+    createRateLimiter({ windowMs: 60 * 1000, max: 300, name: "warehouse" })
+  );
+  app.use(
+    "/api/procurement",
+    createRateLimiter({ windowMs: 60 * 1000, max: 300, name: "procurement" })
+  );
+
+  const fpId = (fingerprint: string) =>
+    crypto.createHash("sha256").update(fingerprint).digest("hex");
+
+  const isAlreadyExists = (err: any): boolean =>
+    err?.code === 6 ||
+    err?.code === "already-exists" ||
+    /ALREADY_EXISTS|already exists/i.test(String(err?.message || ""));
+
+  const firestoreForBiometrics =
+    process.env.BIOMETRIC_PERSIST_EVENTS === "false" ? null : getFirestoreDb();
+
+  const biometricPersistence: BiometricEventPersistence | undefined = firestoreForBiometrics
+    ? {
+        async saveEvents(events: StagedBiometricEvent[]) {
+          const col = firestoreForBiometrics.collection("biometricConnectorEvents");
+          for (const evt of events) {
+            const cleanDoc = JSON.parse(JSON.stringify(evt));
+            try {
+              await col.doc(fpId(evt.eventFingerprint)).create(cleanDoc);
+            } catch (err) {
+              if (!isAlreadyExists(err)) throw err;
+            }
+          }
+        },
+        async loadPending(limit: number) {
+          const snap = await firestoreForBiometrics
+            .collection("biometricConnectorEvents")
+            .where("committed", "==", false)
+            .limit(limit)
+            .get();
+          return snap.docs.map((d) => d.data() as StagedBiometricEvent);
+        },
+        async markCommitted(events: StagedBiometricEvent[]) {
+          const col = firestoreForBiometrics.collection("biometricConnectorEvents");
+          const CHUNK_SIZE = 400;
+          for (let i = 0; i < events.length; i += CHUNK_SIZE) {
+            const batch = firestoreForBiometrics.batch();
+            for (const evt of events.slice(i, i + CHUNK_SIZE)) {
+              const cleanDoc = JSON.parse(JSON.stringify(evt));
+              batch.set(col.doc(fpId(evt.eventFingerprint)), cleanDoc, { merge: true });
+            }
+            await batch.commit();
+          }
+        },
+      }
+    : undefined;
+
   // Biometric Device Integration Connector (ZKTeco G3 Pro & MB360 Plus ADMS + Site Bridge)
   const { router: biometricConnectorRouter } = createBiometricConnectorRouter({
     verifyAppCheck,
     requireAuth,
     requireActiveUser,
     getSharedKey: () => process.env.BIOMETRIC_CONNECTOR_SHARED_KEY,
+    getAllowedSerials: () => process.env.BIOMETRIC_ALLOWED_SERIALS,
+    persistence: biometricPersistence,
   });
   app.use(biometricConnectorRouter);
 
