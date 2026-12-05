@@ -635,6 +635,10 @@ export interface AluminumFormworkPanel {
   totalServiceDays?: number;
   totalWorkingHours?: number;
   remainingUsefulLifePercent?: number; // 0-100%
+  maxDesignCycles?: number;
+  lastCycleAt?: string;
+  lastCycleBuilding?: string;
+  lastCycleFloor?: number;
   maintenanceCount?: number;
   totalRepairCost?: number;
   
@@ -1973,6 +1977,12 @@ export interface TraceablePanel {
   notes?: string;
   qrReplacementCount?: number;
   lastQrReprintDate?: string;
+  castingCyclesCount?: number;
+  maxDesignCycles?: number;
+  remainingUsefulLifePercent?: number;
+  lastCycleAt?: string;
+  maintenanceCount?: number;
+  totalRepairCost?: number;
 }
 
 export type PanelTraceabilityAction =
@@ -2026,6 +2036,7 @@ export interface PanelTraceabilityMovement {
   attachmentPhoto?: string;
   statusBefore?: PanelTraceabilityStatus;
   statusAfter?: PanelTraceabilityStatus;
+  countedAsCycle?: boolean;
 }
 
 export interface PanelDamageInspection {

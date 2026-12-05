@@ -7,6 +7,14 @@ import {
   PanelTraceabilityAction 
 } from "../../types";
 import { PanelTraceabilityService } from "../../services/panelTraceabilityService";
+import {
+  computePanelLife,
+  getDesignCycles,
+  lifeLevelColorClass,
+  lifeLevelLabel,
+  PanelDesignLifeSettings,
+} from "../../services/panelLifeService";
+import { DbService } from "../../services/db";
 import { 
   X, 
   QrCode, 
@@ -41,6 +49,7 @@ interface Props {
   isAmharic: boolean;
   currentUserRole?: string;
   onRefreshPanel: () => void;
+  lifeSettings?: PanelDesignLifeSettings;
 }
 
 export const PanelDetailsModal: React.FC<Props> = ({
@@ -49,7 +58,8 @@ export const PanelDetailsModal: React.FC<Props> = ({
   onActionClick,
   isAmharic,
   currentUserRole,
-  onRefreshPanel
+  onRefreshPanel,
+  lifeSettings
 }) => {
   const [activeTab, setActiveTab] = useState<"DETAILS" | "HISTORY" | "ACCESSORIES" | "STAIR">("DETAILS");
   const [isReprintModalOpen, setIsReprintModalOpen] = useState(false);
@@ -67,6 +77,13 @@ export const PanelDetailsModal: React.FC<Props> = ({
   const [accError, setAccError] = useState<string>("");
 
   const permittedActions = PanelTraceabilityService.getPermittedActions(currentUserRole);
+  const effectiveSettings = lifeSettings || DbService.getCachedPanelLifeSettings();
+  const designCycles = getDesignCycles(
+    panel,
+    effectiveSettings.perType,
+    effectiveSettings.defaultCycles
+  );
+  const lifeInfo = computePanelLife(panel.castingCyclesCount ?? 0, designCycles);
 
   const handleAddAccessory = () => {
     setAccError("");
@@ -178,6 +195,17 @@ export const PanelDetailsModal: React.FC<Props> = ({
         <div className="p-5 overflow-y-auto space-y-6 flex-1 text-xs">
           {activeTab === "DETAILS" && (
             <div className="space-y-5">
+              {lifeInfo.level === "END_OF_LIFE" && (
+                <div className="p-3 bg-red-950/70 border border-red-700 text-red-200 rounded-xl flex items-center space-x-2 text-xs font-bold">
+                  <AlertTriangle size={16} className="text-red-400 shrink-0" />
+                  <span>
+                    {isAmharic
+                      ? "መርምርና ማጡሪያ / መሰረዝን አስብበት"
+                      : "Inspect and consider retiring"}
+                  </span>
+                </div>
+              )}
+
               {/* Status and Location Summary Card */}
               <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-xl grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                 <div>
@@ -198,6 +226,45 @@ export const PanelDetailsModal: React.FC<Props> = ({
                     <MapPin size={14} className="shrink-0" />
                     <span className="truncate">{panel.currentLocation}</span>
                   </div>
+                </div>
+              </div>
+
+              {/* Service Life & Repair Metrics Card */}
+              <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-xl grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
+                    {isAmharic ? "የመጣል ዑደቶች" : "Casting Cycles"}
+                  </span>
+                  <span className="font-mono text-white font-bold text-sm">
+                    {lifeInfo.cycles} / {lifeInfo.designCycles}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
+                    {isAmharic ? "ቀሪ የአገልግሎት ዕድሜ" : "Remaining Useful Life"}
+                  </span>
+                  <div className="flex items-center space-x-2">
+                    <span className="font-mono text-white font-bold text-sm">{lifeInfo.remainingPercent}%</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${lifeLevelColorClass(lifeInfo.level)}`}>
+                      {lifeLevelLabel(lifeInfo.level, isAmharic)}
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
+                    {isAmharic ? "የጥገና ብዛት እና ወጪ" : "Repairs & Cost"}
+                  </span>
+                  <span className="font-mono text-slate-200 font-semibold">
+                    {panel.maintenanceCount ?? 0} • {(panel.totalRepairCost ?? 0).toLocaleString()} ETB
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
+                    {isAmharic ? "የመጨረሻ ዑደት ቀን" : "Last Cycle Date"}
+                  </span>
+                  <span className="text-slate-300 font-mono text-[11px]">
+                    {panel.lastCycleAt ? new Date(panel.lastCycleAt).toLocaleDateString() : "-"}
+                  </span>
                 </div>
               </div>
 
@@ -554,6 +621,31 @@ export const PanelDetailsModal: React.FC<Props> = ({
               >
                 <Building2 size={13} />
                 <span>{isAmharic ? "ግጠም (Install)" : "Install"}</span>
+              </button>
+            )}
+
+            {permittedActions.includes("DISASSEMBLE") && (
+              <button
+                onClick={() => onActionClick("DISASSEMBLE", panel)}
+                className={`px-3 py-1.5 text-white rounded-lg text-xs font-bold transition-colors flex items-center space-x-1 cursor-pointer ${
+                  panel.status === "INSTALLED" || panel.status === "IN_USE"
+                    ? "bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/50"
+                    : "bg-slate-700 hover:bg-slate-600"
+                }`}
+              >
+                <CheckCircle size={13} />
+                <span>{isAmharic ? "ጣሪያ ተሞልቶ ፓነል ተፈታ" : "Complete pour / Strip panel"}</span>
+              </button>
+            )}
+
+            {permittedActions.includes("REPAIR_COMPLETE") &&
+              (panel.status === "DAMAGED" || panel.status === "UNDER_REPAIR") && (
+              <button
+                onClick={() => onActionClick("REPAIR_COMPLETE", panel)}
+                className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-bold transition-colors flex items-center space-x-1 cursor-pointer"
+              >
+                <Wrench size={13} />
+                <span>{isAmharic ? "ጥገና ተጠናቋል" : "Complete Repair"}</span>
               </button>
             )}
 

@@ -18,6 +18,11 @@ import {
 } from "../types";
 import { DbService } from "./db";
 import { NotificationService } from "./notificationService";
+import {
+  computePanelLife,
+  getDesignCycles,
+  nextCastingCycle,
+} from "./panelLifeService";
 
 // Local storage persistence keys
 const STORAGE_PANELS = "digital_construction_traceable_panels";
@@ -796,22 +801,22 @@ export class PanelTraceabilityService {
   static getPermittedActions(role?: string): PanelTraceabilityAction[] {
     const r = (role || "").toLowerCase();
     if (r.includes("super admin")) {
-      return ["RECEIVE", "TRANSFER", "ISSUE", "ASSIGN", "INSTALL", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT", "REPAIR_START"];
+      return ["RECEIVE", "TRANSFER", "ISSUE", "ASSIGN", "INSTALL", "DISASSEMBLE", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT", "REPAIR_START", "REPAIR_COMPLETE"];
     }
     if (r.includes("warehouse")) {
-      return ["RECEIVE", "TRANSFER", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT", "REPAIR_START"];
+      return ["RECEIVE", "TRANSFER", "DISASSEMBLE", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT", "REPAIR_START", "REPAIR_COMPLETE"];
     }
-    if (r.includes("store")) {
-      return ["TRANSFER", "ISSUE", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT"];
+    if (r.includes("store") || r.includes("site manager")) {
+      return ["TRANSFER", "ISSUE", "DISASSEMBLE", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT", "REPAIR_COMPLETE"];
     }
     if (r.includes("team leader") || r.includes("gang chief")) {
-      return ["INSTALL", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT"];
+      return ["INSTALL", "DISASSEMBLE", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT"];
     }
     if (r.includes("supervisor") || r.includes("site engineer")) {
-      return ["INSTALL", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT"];
+      return ["INSTALL", "DISASSEMBLE", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT"];
     }
     if (r.includes("project manager")) {
-      return ["TRANSFER", "ISSUE", "INSTALL", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT"];
+      return ["TRANSFER", "ISSUE", "INSTALL", "DISASSEMBLE", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT", "REPAIR_COMPLETE"];
     }
     if (r.includes("head office")) {
       return ["DAMAGE_REPORT", "MISSING_REPORT"];
@@ -913,9 +918,21 @@ export class PanelTraceabilityService {
     }
 
     const panelId = `PANEL-${Date.now()}`;
+    const lifeSettings = DbService.getCachedPanelLifeSettings();
+    const initialCycles =
+      typeof panelData.castingCyclesCount === "number" && Number.isFinite(panelData.castingCyclesCount) && panelData.castingCyclesCount > 0
+        ? Math.floor(panelData.castingCyclesCount)
+        : 0;
+    const designCycles = getDesignCycles(panelData, lifeSettings.perType, lifeSettings.defaultCycles);
+    const initialLife = computePanelLife(initialCycles, designCycles);
+
     const newPanel: TraceablePanel = {
       ...panelData,
       panelId,
+      castingCyclesCount: initialCycles,
+      remainingUsefulLifePercent: initialLife.remainingPercent,
+      maintenanceCount: panelData.maintenanceCount ?? 0,
+      totalRepairCost: panelData.totalRepairCost ?? 0,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -975,6 +992,7 @@ export class PanelTraceabilityService {
 
   // Record a lifecycle movement / status transition
   static recordMovement(params: {
+    movementId?: string;
     panelId: string;
     action: PanelTraceabilityAction;
     toLocation: string;
@@ -996,6 +1014,14 @@ export class PanelTraceabilityService {
     attachmentPhoto?: string;
     user: { id: string; name: string; role: string };
   }): { success: boolean; movement?: PanelTraceabilityMovement; error?: string } {
+    if (params.movementId) {
+      const existingMovements = this.getMovements();
+      const duplicate = existingMovements.find(m => m.movementId === params.movementId);
+      if (duplicate) {
+        return { success: true, movement: duplicate };
+      }
+    }
+
     const panels = this.getPanels();
     const index = panels.findIndex(p => p.panelId === params.panelId);
     if (index === -1) {
@@ -1014,8 +1040,13 @@ export class PanelTraceabilityService {
     const prevStatus = panel.status;
     const prevCondition = panel.condition;
     const nextCondition = params.newCondition || panel.condition;
+    const nowIso = new Date().toISOString();
 
-    const movementId = `MOV-${Date.now()}`;
+    const shouldCountCycle =
+      params.action === "DISASSEMBLE" &&
+      (prevStatus === "INSTALLED" || prevStatus === "IN_USE");
+
+    const movementId = params.movementId || `MOV-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const movement: PanelTraceabilityMovement = {
       movementId,
       panelId: panel.panelId,
@@ -1036,14 +1067,15 @@ export class PanelTraceabilityService {
       userId: params.user.id,
       userName: params.user.name,
       userRole: params.user.role,
-      timestamp: new Date().toISOString(),
+      timestamp: nowIso,
       reason: params.reason,
       conditionBefore: prevCondition,
       conditionAfter: nextCondition,
       statusBefore: prevStatus,
       statusAfter: params.newStatus,
       notes: params.notes,
-      attachmentPhoto: params.attachmentPhoto
+      attachmentPhoto: params.attachmentPhoto,
+      ...(params.action === "DISASSEMBLE" ? { countedAsCycle: shouldCountCycle } : {})
     };
 
     // Update panel record
@@ -1058,13 +1090,28 @@ export class PanelTraceabilityService {
     if (params.assignedTeamLeaderId) panel.assignedTeamLeaderId = params.assignedTeamLeaderId;
     if (params.assignedGangChiefId) panel.assignedGangChiefId = params.assignedGangChiefId;
     if (params.assignedSectionHeadId) panel.assignedSectionHeadId = params.assignedSectionHeadId;
-    if (params.installationStatus) panel.installationStatus = params.installationStatus;
+    if (params.installationStatus) {
+      panel.installationStatus = params.installationStatus;
+    } else if (params.action === "DISASSEMBLE") {
+      panel.installationStatus = "DISASSEMBLED";
+    }
+
+    if (shouldCountCycle) {
+      const lifeSettings = DbService.getCachedPanelLifeSettings();
+      const designCycles = getDesignCycles(panel, lifeSettings.perType, lifeSettings.defaultCycles);
+      const nextCycles = nextCastingCycle(panel.castingCyclesCount ?? 0);
+      const life = computePanelLife(nextCycles, designCycles);
+      panel.castingCyclesCount = nextCycles;
+      panel.lastCycleAt = nowIso;
+      panel.remainingUsefulLifePercent = life.remainingPercent;
+    }
+
     panel.lastMovementId = movementId;
     panel.lastMovementAction = params.action;
     panel.lastMovementDate = new Date().toLocaleString();
     panel.lastUserId = params.user.id;
     panel.lastUserName = `${params.user.name} (${params.user.role})`;
-    panel.updatedAt = new Date().toISOString();
+    panel.updatedAt = nowIso;
 
     panels[index] = panel;
     this.savePanels(panels);
@@ -1089,11 +1136,170 @@ export class PanelTraceabilityService {
       newStatus: params.newStatus,
       previousCondition: prevCondition,
       newCondition: nextCondition,
-      ipDeviceMetadata: navigator.userAgent || "Web Client",
+      ipDeviceMetadata: typeof navigator !== "undefined" ? navigator.userAgent || "Web Client" : "Web Client",
       notes: `${params.reason} ${params.notes ? `| ${params.notes}` : ""}`
     });
 
     return { success: true, movement };
+  }
+
+  static bulkDisassemble(params: {
+    panelIds: string[];
+    toLocation?: string;
+    reason: string;
+    notes?: string;
+    movementIdPrefix?: string;
+    user: { id: string; name: string; role: string };
+  }): {
+    results: Array<{ panelId: string; success: boolean; movement?: PanelTraceabilityMovement; error?: string }>;
+    succeededCount: number;
+    failedCount: number;
+  } {
+    const panels = this.getPanels();
+    const results: Array<{ panelId: string; success: boolean; movement?: PanelTraceabilityMovement; error?: string }> = [];
+
+    for (const panelId of params.panelIds) {
+      const existing = panels.find(p => p.panelId === panelId);
+      const res = this.recordMovement({
+        movementId: params.movementIdPrefix ? `${params.movementIdPrefix}-${panelId}` : undefined,
+        panelId,
+        action: "DISASSEMBLE",
+        toLocation: params.toLocation || existing?.currentLocation || "Site Stripping Zone",
+        newStatus: "DISASSEMBLED",
+        installationStatus: "DISASSEMBLED",
+        reason: params.reason,
+        notes: params.notes,
+        user: params.user
+      });
+      results.push({ panelId, ...res });
+    }
+
+    return {
+      results,
+      succeededCount: results.filter(r => r.success).length,
+      failedCount: results.filter(r => !r.success).length
+    };
+  }
+
+  static syncPanelRepairStats(panelId: string): { maintenanceCount: number; totalRepairCost: number } {
+    const inspections = this.getDamageInspections();
+    const approved = inspections.filter(
+      d => d.panelId === panelId && d.repairStatus === "REPAIRED_APPROVED"
+    );
+    const maintenanceCount = approved.length;
+    const totalRepairCost = approved.reduce((sum, d) => {
+      const cost = typeof d.estimatedRepairCostEtb === "number" && Number.isFinite(d.estimatedRepairCostEtb)
+        ? d.estimatedRepairCostEtb
+        : 0;
+      return sum + Math.max(0, cost);
+    }, 0);
+
+    const panels = this.getPanels();
+    const idx = panels.findIndex(p => p.panelId === panelId);
+    if (idx !== -1) {
+      panels[idx] = {
+        ...panels[idx],
+        maintenanceCount,
+        totalRepairCost,
+        updatedAt: new Date().toISOString()
+      };
+      this.savePanels(panels);
+    }
+
+    return { maintenanceCount, totalRepairCost };
+  }
+
+  static completeRepair(params: {
+    panelId: string;
+    inspectionId?: string;
+    repairCostEtb?: number;
+    repairedBy?: string;
+    toLocation?: string;
+    newStatus?: PanelTraceabilityStatus;
+    newCondition?: PanelPhysicalCondition;
+    reason: string;
+    notes?: string;
+    movementId?: string;
+    user: { id: string; name: string; role: string };
+  }): { success: boolean; movement?: PanelTraceabilityMovement; error?: string } {
+    const panels = this.getPanels();
+    const panel = panels.find(p => p.panelId === params.panelId);
+    if (!panel) {
+      return { success: false, error: "Panel not found in system." };
+    }
+
+    const res = this.recordMovement({
+      movementId: params.movementId,
+      panelId: params.panelId,
+      action: "REPAIR_COMPLETE",
+      toLocation: params.toLocation || panel.currentLocation,
+      newStatus: params.newStatus || "AVAILABLE",
+      newCondition: params.newCondition || "GOOD",
+      reason: params.reason,
+      notes: params.notes,
+      user: params.user
+    });
+
+    if (!res.success) return res;
+
+    try {
+      const nowIso = new Date().toISOString();
+      const damages = this.getDamageInspections();
+      const targetIndex = params.inspectionId
+        ? damages.findIndex(d => d.inspectionId === params.inspectionId)
+        : damages.findIndex(
+            d =>
+              d.panelId === params.panelId &&
+              d.repairStatus !== "REPAIRED_APPROVED" &&
+              d.repairStatus !== "SCRAPPED"
+          );
+
+      const safeCost =
+        typeof params.repairCostEtb === "number" && Number.isFinite(params.repairCostEtb) && params.repairCostEtb >= 0
+          ? params.repairCostEtb
+          : undefined;
+
+      if (targetIndex !== -1) {
+        const updatedInspection: PanelDamageInspection = {
+          ...damages[targetIndex],
+          repairStatus: "REPAIRED_APPROVED",
+          repairedDate: nowIso,
+          repairedBy: params.repairedBy || params.user.name,
+          estimatedRepairCostEtb: safeCost ?? damages[targetIndex].estimatedRepairCostEtb ?? 0
+        };
+        damages[targetIndex] = updatedInspection;
+        localStorage.setItem(STORAGE_DAMAGES, JSON.stringify(damages));
+        DbService.updatePanelDamageInspection(updatedInspection).catch(() => {});
+      } else {
+        const newInspection: PanelDamageInspection = {
+          inspectionId: `REP-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          panelId: panel.panelId,
+          serialNumber: panel.serialNumber,
+          panelCode: panel.panelCode,
+          damageType: "Other",
+          damageDescription: params.reason || "Completed panel repair",
+          severity: "MINOR",
+          reportedBy: params.user.name,
+          reportedByRole: params.user.role,
+          dateTime: nowIso,
+          currentLocation: params.toLocation || panel.currentLocation,
+          repairDecision: "TRANSFER_TO_CENTRAL_WORKSHOP",
+          repairStatus: "REPAIRED_APPROVED",
+          estimatedRepairCostEtb: safeCost ?? 0,
+          repairedDate: nowIso,
+          repairedBy: params.repairedBy || params.user.name
+        };
+        damages.unshift(newInspection);
+        localStorage.setItem(STORAGE_DAMAGES, JSON.stringify(damages));
+        DbService.addPanelDamageInspection(newInspection).catch(() => {});
+      }
+
+      this.syncPanelRepairStats(params.panelId);
+    } catch (e) {
+      console.error("Failed to update repair stats on inspection:", e);
+    }
+
+    return res;
   }
 
   // Issue Panel (Section 8)

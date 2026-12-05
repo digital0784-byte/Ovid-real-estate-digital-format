@@ -3,26 +3,31 @@ import { QRCodeSVG } from "qrcode.react";
 import { 
   TraceablePanel, 
   PanelTraceabilityStatus, 
-  PanelPhysicalCondition, 
-  StandardPanelCategory 
+  PanelPhysicalCondition
 } from "../../types";
+import { PanelTraceabilityService } from "../../services/panelTraceabilityService";
+import {
+  computePanelLife,
+  getDesignCycles,
+  lifeLevelColorClass,
+  lifeLevelLabel,
+  PanelDesignLifeSettings,
+  PanelLifeLevel,
+} from "../../services/panelLifeService";
+import { DbService } from "../../services/db";
 import { 
   Search, 
-  Filter, 
   QrCode, 
   Eye, 
   Layers, 
-  Wrench, 
-  AlertTriangle, 
-  Building2, 
   MapPin, 
   Plus, 
-  RefreshCw,
-  SlidersHorizontal,
-  ChevronRight,
   Printer,
-  X
+  X,
+  CheckSquare
 } from "lucide-react";
+
+export type RegistryLifeFilter = "ALL" | "LOW_LIFE" | PanelLifeLevel;
 
 interface Props {
   panels: TraceablePanel[];
@@ -32,6 +37,11 @@ interface Props {
   isAmharic: boolean;
   selectedStatus: PanelTraceabilityStatus | "ALL";
   onStatusChange: (status: PanelTraceabilityStatus | "ALL") => void;
+  lifeFilter?: RegistryLifeFilter;
+  onLifeFilterChange?: (val: RegistryLifeFilter) => void;
+  lifeSettings?: PanelDesignLifeSettings;
+  onRefresh?: () => void;
+  currentUser?: { id: string; name: string; role: string };
 }
 
 export const PanelRegistryTable: React.FC<Props> = ({
@@ -41,12 +51,38 @@ export const PanelRegistryTable: React.FC<Props> = ({
   onOpenReprintModal,
   isAmharic,
   selectedStatus,
-  onStatusChange
+  onStatusChange,
+  lifeFilter,
+  onLifeFilterChange,
+  lifeSettings,
+  onRefresh,
+  currentUser
 }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("ALL");
   const [filterCondition, setFilterCondition] = useState<string>("ALL");
+  const [localLifeFilter, setLocalLifeFilter] = useState<RegistryLifeFilter>("ALL");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkMessage, setBulkMessage] = useState<string>("");
   const [viewQrPanel, setViewQrPanel] = useState<TraceablePanel | null>(null);
+
+  const activeLifeFilter = lifeFilter ?? localLifeFilter;
+  const setActiveLifeFilter = onLifeFilterChange ?? setLocalLifeFilter;
+  const effectiveSettings = lifeSettings || DbService.getCachedPanelLifeSettings();
+
+  const canDisassemble = PanelTraceabilityService.getPermittedActions(
+    currentUser?.role || "Super Admin"
+  ).includes("DISASSEMBLE");
+
+  const getPanelLife = (p: TraceablePanel) => {
+    const cycles = p.castingCyclesCount ?? 0;
+    const designCycles = getDesignCycles(
+      p,
+      effectiveSettings.perType,
+      effectiveSettings.defaultCycles
+    );
+    return computePanelLife(cycles, designCycles);
+  };
 
   const filteredPanels = useMemo(() => {
     return panels.filter(panel => {
@@ -56,6 +92,24 @@ export const PanelRegistryTable: React.FC<Props> = ({
       if (filterCategory !== "ALL" && panel.panelCategory !== filterCategory) return false;
       // Condition filter
       if (filterCondition !== "ALL" && panel.condition !== filterCondition) return false;
+      // Service life filter
+      if (activeLifeFilter !== "ALL") {
+        const life = computePanelLife(
+          panel.castingCyclesCount ?? 0,
+          getDesignCycles(panel, effectiveSettings.perType, effectiveSettings.defaultCycles)
+        );
+        if (activeLifeFilter === "LOW_LIFE") {
+          if (
+            life.level !== "WATCH" &&
+            life.level !== "REPLACE_SOON" &&
+            life.level !== "END_OF_LIFE"
+          ) {
+            return false;
+          }
+        } else if (life.level !== activeLifeFilter) {
+          return false;
+        }
+      }
 
       // Multi-field global search term (Section 13)
       if (searchTerm.trim()) {
@@ -80,7 +134,42 @@ export const PanelRegistryTable: React.FC<Props> = ({
       }
       return true;
     });
-  }, [panels, selectedStatus, filterCategory, filterCondition, searchTerm]);
+  }, [panels, selectedStatus, filterCategory, filterCondition, activeLifeFilter, effectiveSettings, searchTerm]);
+
+  const toggleSelection = (panelId: string) => {
+    setSelectedIds(prev =>
+      prev.includes(panelId) ? prev.filter(id => id !== panelId) : [...prev, panelId]
+    );
+  };
+
+  const toggleAllVisible = () => {
+    const visibleIds = filteredPanels.map(p => p.panelId);
+    const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIds.includes(id));
+    if (allSelected) {
+      setSelectedIds(prev => prev.filter(id => !visibleIds.includes(id)));
+    } else {
+      setSelectedIds(Array.from(new Set([...selectedIds, ...visibleIds])));
+    }
+  };
+
+  const handleBulkStrip = () => {
+    if (selectedIds.length === 0) return;
+    const actor = currentUser || { id: "USER-ADMIN-01", name: "Administrator", role: "Super Admin" };
+    const result = PanelTraceabilityService.bulkDisassemble({
+      panelIds: selectedIds,
+      reason: "Casting cycle completed — bulk panel strip",
+      notes: "Bulk pour completion from Panel Master Registry",
+      user: actor,
+    });
+    setBulkMessage(
+      isAmharic
+        ? `${result.succeededCount} ፓነሎች ተፈተዋል`
+        : `${result.succeededCount} panel(s) stripped`
+    );
+    setSelectedIds([]);
+    onRefresh?.();
+    setTimeout(() => setBulkMessage(""), 3500);
+  };
 
   const getStatusBadge = (status: PanelTraceabilityStatus) => {
     const badges: Record<PanelTraceabilityStatus, string> = {
@@ -175,6 +264,21 @@ export const PanelRegistryTable: React.FC<Props> = ({
             <option value="UNUSABLE">UNUSABLE (ከጥቅም ውጪ)</option>
           </select>
 
+          {/* Service Life Dropdown */}
+          <select
+            value={activeLifeFilter}
+            onChange={(e) => setActiveLifeFilter(e.target.value as RegistryLifeFilter)}
+            className="bg-slate-950 border border-slate-700/80 text-slate-200 text-xs rounded-lg px-3 py-2 focus:outline-none focus:border-red-500"
+          >
+            <option value="ALL">{isAmharic ? "ሁሉም የአገልግሎት ዕድሜ" : "All Service Life"}</option>
+            <option value="LOW_LIFE">{isAmharic ? "ዝቅተኛ ዕድሜ (≤ 39%)" : "Low Life (≤ 39%)"}</option>
+            <option value="NEW">{lifeLevelLabel("NEW", isAmharic)}</option>
+            <option value="GOOD">{lifeLevelLabel("GOOD", isAmharic)}</option>
+            <option value="WATCH">{lifeLevelLabel("WATCH", isAmharic)}</option>
+            <option value="REPLACE_SOON">{lifeLevelLabel("REPLACE_SOON", isAmharic)}</option>
+            <option value="END_OF_LIFE">{lifeLevelLabel("END_OF_LIFE", isAmharic)}</option>
+          </select>
+
           <button
             onClick={onOpenRegisterModal}
             className="px-3.5 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold transition-all flex items-center space-x-1.5 shadow-md shadow-red-950/40 cursor-pointer"
@@ -185,14 +289,51 @@ export const PanelRegistryTable: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Bulk Action Bar */}
+      {(selectedIds.length > 0 || bulkMessage) && (
+        <div className="bg-slate-900 border border-amber-700/60 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center space-x-2 text-amber-300 font-semibold">
+            <CheckSquare size={14} />
+            <span>
+              {bulkMessage
+                ? bulkMessage
+                : isAmharic
+                  ? `${selectedIds.length} ፓነሎች ተመርጠዋል`
+                  : `${selectedIds.length} panel(s) selected`}
+            </span>
+          </div>
+          {selectedIds.length > 0 && canDisassemble && (
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                onClick={handleBulkStrip}
+                className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg font-bold cursor-pointer"
+              >
+                {isAmharic ? "ጣሪያ ተሞልቶ ፓነል ተፈታ" : "Complete pour / Strip panel"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-semibold cursor-pointer"
+              >
+                {isAmharic ? "አጽዳ" : "Clear"}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Results Count */}
       <div className="flex justify-between items-center text-xs text-slate-400 px-1">
         <span>
           {isAmharic ? "የተገኙ ፓነሎች:" : "Showing panels:"} <strong className="text-white font-mono">{filteredPanels.length}</strong> / {panels.length}
         </span>
-        {searchTerm && (
+        {(searchTerm || activeLifeFilter !== "ALL") && (
           <button 
-            onClick={() => setSearchTerm("")} 
+            onClick={() => {
+              setSearchTerm("");
+              setActiveLifeFilter("ALL");
+            }} 
             className="text-red-400 hover:underline cursor-pointer"
           >
             {isAmharic ? "ፍለጋ አጽዳ" : "Clear filter"}
@@ -205,11 +346,21 @@ export const PanelRegistryTable: React.FC<Props> = ({
         <table className="w-full text-left text-xs text-slate-300">
           <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800 font-bold">
             <tr>
+              <th className="px-3 py-3 w-8">
+                <input
+                  type="checkbox"
+                  aria-label="Select all visible panels"
+                  checked={filteredPanels.length > 0 && filteredPanels.every(p => selectedIds.includes(p.panelId))}
+                  onChange={toggleAllVisible}
+                  className="rounded border-slate-700 bg-slate-900"
+                />
+              </th>
               <th className="px-4 py-3">{isAmharic ? "ሲሪያል ቁጥር / QR" : "Serial / QR"}</th>
               <th className="px-3 py-3">{isAmharic ? "የፓነል ኮድ እና ዓይነት" : "Panel Code & Type"}</th>
               <th className="px-3 py-3">{isAmharic ? "ልኬት (Dimensions)" : "Dimensions"}</th>
               <th className="px-3 py-3">{isAmharic ? "ሁኔታ (Status)" : "Status"}</th>
               <th className="px-3 py-3">{isAmharic ? "ይዞታ (Condition)" : "Condition"}</th>
+              <th className="px-3 py-3">{isAmharic ? "የአገልግሎት ዕድሜ" : "Service Life"}</th>
               <th className="px-3 py-3">{isAmharic ? "ወቅታዊ መገኛ" : "Current Location"}</th>
               <th className="px-3 py-3">{isAmharic ? "ተቀጥላዎች (Accessories)" : "Accessories"}</th>
               <th className="px-3 py-3 text-right">{isAmharic ? "እርምጃ" : "Actions"}</th>
@@ -218,7 +369,7 @@ export const PanelRegistryTable: React.FC<Props> = ({
           <tbody className="divide-y divide-slate-800/60 font-medium">
             {filteredPanels.length === 0 ? (
               <tr>
-                <td colSpan={8} className="text-center py-12 text-slate-500">
+                <td colSpan={10} className="text-center py-12 text-slate-500">
                   <div className="flex flex-col items-center justify-center space-y-2">
                     <Layers size={28} className="text-slate-600" />
                     <p>{isAmharic ? "ምንም የሚዛመድ ፓነል አልተገኘም" : "No matching panels found"}</p>
@@ -226,12 +377,23 @@ export const PanelRegistryTable: React.FC<Props> = ({
                 </td>
               </tr>
             ) : (
-              filteredPanels.map((p) => (
+              filteredPanels.map((p) => {
+                const life = getPanelLife(p);
+                return (
                 <tr 
                   key={p.panelId}
                   className="hover:bg-slate-800/50 transition-colors group cursor-pointer"
                   onClick={() => onSelectPanel(p)}
                 >
+                  <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${p.serialNumber}`}
+                      checked={selectedIds.includes(p.panelId)}
+                      onChange={() => toggleSelection(p.panelId)}
+                      className="rounded border-slate-700 bg-slate-900"
+                    />
+                  </td>
                   <td className="px-4 py-3 font-mono font-bold text-white whitespace-nowrap">
                     <div className="flex items-center space-x-2">
                       <div className="w-6 h-6 rounded bg-slate-800 border border-slate-700 flex items-center justify-center text-red-400 group-hover:border-red-500">
@@ -267,6 +429,17 @@ export const PanelRegistryTable: React.FC<Props> = ({
                     <span className={`px-2 py-0.5 rounded border text-[10px] ${getConditionBadge(p.condition)}`}>
                       {p.condition}
                     </span>
+                  </td>
+                  <td className="px-3 py-3 whitespace-nowrap">
+                    <div className="font-mono text-white font-bold">
+                      {life.cycles} / {life.designCycles}
+                    </div>
+                    <div className="flex items-center space-x-1.5 mt-0.5">
+                      <span className="text-[10px] font-mono text-slate-300">{life.remainingPercent}%</span>
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${lifeLevelColorClass(life.level)}`}>
+                        {lifeLevelLabel(life.level, isAmharic)}
+                      </span>
+                    </div>
                   </td>
                   <td className="px-3 py-3 max-w-[200px] truncate text-slate-300" title={p.currentLocation}>
                     <div className="flex items-center space-x-1.5">
@@ -348,7 +521,8 @@ export const PanelRegistryTable: React.FC<Props> = ({
                     </div>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>

@@ -6,8 +6,11 @@ import {
   PanelTraceabilityAuditLog
 } from "../types";
 import { PanelTraceabilityService, DEFAULT_DIMENSION_LIBRARY } from "../services/panelTraceabilityService";
+import { DbService } from "../services/db";
+import { PanelDesignLifeSettings, PanelLifeLevel } from "../services/panelLifeService";
+import { DesignCyclesSettingsCard } from "./DesignCyclesSettingsCard";
 import { TraceabilityDashboard } from "./traceability/TraceabilityDashboard";
-import { PanelRegistryTable } from "./traceability/PanelRegistryTable";
+import { PanelRegistryTable, RegistryLifeFilter } from "./traceability/PanelRegistryTable";
 import { PanelDetailsModal } from "./traceability/PanelDetailsModal";
 import { PanelScannerModal } from "./traceability/PanelScannerModal";
 import { PanelMovementModal } from "./traceability/PanelMovementModal";
@@ -47,6 +50,10 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
 }) => {
   const [panels, setPanels] = useState<TraceablePanel[]>(() => PanelTraceabilityService.getPanels());
   const [selectedStatus, setSelectedStatus] = useState<PanelTraceabilityStatus | "ALL">("ALL");
+  const [lifeFilter, setLifeFilter] = useState<RegistryLifeFilter>("ALL");
+  const [lifeSettings, setLifeSettings] = useState<PanelDesignLifeSettings>(() =>
+    DbService.getCachedPanelLifeSettings()
+  );
 
   // Active view tab
   const [activeTab, setActiveTab] = useState<"DASHBOARD" | "REGISTRY" | "AUDIT" | "DIMENSIONS">("DASHBOARD");
@@ -84,13 +91,21 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
     const handleUpdate = () => {
       refreshData();
     };
+    const handleSettingsUpdate = () => {
+      setLifeSettings(DbService.getCachedPanelLifeSettings());
+    };
     window.addEventListener("traceable_panels_updated", handleUpdate);
     window.addEventListener("panel_audit_logs_updated", handleUpdate);
     window.addEventListener("panel_movements_updated", handleUpdate);
+    window.addEventListener("panel_life_settings_updated", handleSettingsUpdate);
+    DbService.getPanelLifeSettings().then(setLifeSettings).catch(() => {});
+    const unsubSettings = DbService.subscribePanelLifeSettings(setLifeSettings);
     return () => {
       window.removeEventListener("traceable_panels_updated", handleUpdate);
       window.removeEventListener("panel_audit_logs_updated", handleUpdate);
       window.removeEventListener("panel_movements_updated", handleUpdate);
+      window.removeEventListener("panel_life_settings_updated", handleSettingsUpdate);
+      unsubSettings();
     };
   }, [inspectedPanel]);
 
@@ -222,9 +237,16 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
           selectedStatus={selectedStatus}
           onFilterStatus={(s) => {
             setSelectedStatus(s);
+            setLifeFilter("ALL");
             setActiveTab("REGISTRY");
           }}
           isAmharic={isAmharic}
+          lifeSettings={lifeSettings}
+          onFilterLowLife={(lvl?: PanelLifeLevel) => {
+            setSelectedStatus("ALL");
+            setLifeFilter(lvl || "LOW_LIFE");
+            setActiveTab("REGISTRY");
+          }}
         />
       )}
 
@@ -241,6 +263,11 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
           isAmharic={isAmharic}
           selectedStatus={selectedStatus}
           onStatusChange={setSelectedStatus}
+          lifeFilter={lifeFilter}
+          onLifeFilterChange={setLifeFilter}
+          lifeSettings={lifeSettings}
+          onRefresh={refreshData}
+          currentUser={currentUser}
         />
       )}
 
@@ -362,6 +389,15 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
               </div>
             ))}
           </div>
+
+          <DesignCyclesSettingsCard
+            isAmharic={isAmharic}
+            currentUserRole={currentUserRole}
+            currentUserName={currentUserName}
+            extraPanelTypes={panels.map(p => p.panelType)}
+            variant="dark"
+            onSaved={(s) => setLifeSettings(s)}
+          />
         </div>
       )}
 
@@ -377,6 +413,7 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
           isAmharic={isAmharic}
           currentUserRole={currentUserRole}
           onRefreshPanel={refreshData}
+          lifeSettings={lifeSettings}
         />
       )}
 

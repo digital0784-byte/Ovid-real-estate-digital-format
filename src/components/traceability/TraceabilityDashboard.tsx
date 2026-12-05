@@ -1,8 +1,17 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { 
   TraceablePanel, 
   PanelTraceabilityStatus 
 } from "../../types";
+import {
+  computePanelLife,
+  getDesignCycles,
+  lifeLevelColorClass,
+  lifeLevelLabel,
+  PanelDesignLifeSettings,
+  PanelLifeLevel,
+} from "../../services/panelLifeService";
+import { DbService } from "../../services/db";
 import { 
   Layers, 
   CheckCircle, 
@@ -14,9 +23,8 @@ import {
   Truck, 
   RotateCcw,
   Activity,
-  Layers3,
   MapPin,
-  Clock
+  Gauge
 } from "lucide-react";
 
 interface Props {
@@ -24,14 +32,19 @@ interface Props {
   onFilterStatus: (status: PanelTraceabilityStatus | "ALL") => void;
   selectedStatus: PanelTraceabilityStatus | "ALL";
   isAmharic: boolean;
+  lifeSettings?: PanelDesignLifeSettings;
+  onFilterLowLife?: (level?: PanelLifeLevel) => void;
 }
 
 export const TraceabilityDashboard: React.FC<Props> = ({
   panels,
   onFilterStatus,
   selectedStatus,
-  isAmharic
+  isAmharic,
+  lifeSettings,
+  onFilterLowLife
 }) => {
+  const effectiveSettings = lifeSettings || DbService.getCachedPanelLifeSettings();
   const total = panels.length;
   const countByStatus = (status: PanelTraceabilityStatus) => 
     panels.filter(p => p.status === status).length;
@@ -46,6 +59,54 @@ export const TraceabilityDashboard: React.FC<Props> = ({
   const missing = countByStatus("MISSING");
   const lost = countByStatus("LOST");
   const inTransit = countByStatus("IN_TRANSIT");
+
+  const lifeStats = useMemo(() => {
+    const levelCounts: Record<PanelLifeLevel, number> = {
+      NEW: 0,
+      GOOD: 0,
+      WATCH: 0,
+      REPLACE_SOON: 0,
+      END_OF_LIFE: 0,
+    };
+    let remainingSum = 0;
+    const lowLifePanels: Array<{
+      panel: TraceablePanel;
+      cycles: number;
+      designCycles: number;
+      remainingPercent: number;
+      level: PanelLifeLevel;
+    }> = [];
+
+    for (const p of panels) {
+      const cycles = p.castingCyclesCount ?? 0;
+      const designCycles = getDesignCycles(
+        p,
+        effectiveSettings.perType,
+        effectiveSettings.defaultCycles
+      );
+      const info = computePanelLife(cycles, designCycles);
+      levelCounts[info.level] += 1;
+      remainingSum += info.remainingPercent;
+      if (
+        info.level === "WATCH" ||
+        info.level === "REPLACE_SOON" ||
+        info.level === "END_OF_LIFE"
+      ) {
+        lowLifePanels.push({
+          panel: p,
+          cycles: info.cycles,
+          designCycles: info.designCycles,
+          remainingPercent: info.remainingPercent,
+          level: info.level,
+        });
+      }
+    }
+
+    lowLifePanels.sort((a, b) => a.remainingPercent - b.remainingPercent);
+    const avgRemaining = panels.length > 0 ? Math.round(remainingSum / panels.length) : 100;
+
+    return { levelCounts, avgRemaining, lowLifePanels };
+  }, [panels, effectiveSettings]);
 
   // Breakdown aggregates
   const whCount: Record<string, number> = {};
@@ -81,6 +142,8 @@ export const TraceabilityDashboard: React.FC<Props> = ({
     { status: "MISSING", label: isAmharic ? "የጠፉ / የጎደሉ" : "Missing", count: missing, color: "border-red-600/50 bg-red-950/40 text-red-400", icon: HelpCircle },
     { status: "LOST", label: isAmharic ? "የተሰረቁ/የጠፉ" : "Lost", count: lost, color: "border-red-900 bg-red-950/60 text-red-500", icon: HelpCircle },
   ];
+
+  const allLevels: PanelLifeLevel[] = ["NEW", "GOOD", "WATCH", "REPLACE_SOON", "END_OF_LIFE"];
 
   return (
     <div className="space-y-6">
@@ -166,6 +229,87 @@ export const TraceabilityDashboard: React.FC<Props> = ({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Panels Near End of Life Card */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div className="flex items-center space-x-2.5">
+            <Gauge size={16} className="text-amber-400" />
+            <div>
+              <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                {isAmharic ? "ለመጠናቀቅ የቀረቡ ፓነሎች" : "Panels near end of life"}
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                {isAmharic ? "የፓነል አጠቃላይ ቀሪ የአገልግሎት ዕድሜ አማካይ:" : "Fleet average remaining life:"}{" "}
+                <strong className="text-white font-mono">{lifeStats.avgRemaining}%</strong>
+              </p>
+            </div>
+          </div>
+          {onFilterLowLife && (
+            <button
+              type="button"
+              onClick={() => onFilterLowLife()}
+              className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer self-start sm:self-auto"
+            >
+              {isAmharic
+                ? `ዝቅተኛ ዕድሜ ያላቸውን አጣራ (${lifeStats.lowLifePanels.length})`
+                : `Filter low-life panels (${lifeStats.lowLifePanels.length})`}
+            </button>
+          )}
+        </div>
+
+        {/* Per-level breakdown */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {allLevels.map((lvl) => (
+            <button
+              key={lvl}
+              type="button"
+              onClick={() => onFilterLowLife?.(lvl)}
+              className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-600 text-left transition-colors cursor-pointer"
+            >
+              <span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold border ${lifeLevelColorClass(lvl)}`}>
+                {lifeLevelLabel(lvl, isAmharic)}
+              </span>
+              <div className="text-lg font-black font-mono text-white mt-1.5">
+                {lifeStats.levelCounts[lvl]}
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* Sorted Watch / Replace Soon / End of Life list */}
+        {lifeStats.lowLifePanels.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            {isAmharic
+              ? "በአሁኑ ጊዜ በክትትል ወይም በመተካት ደረጃ ላይ ያለ ፓነል የለም።"
+              : "No panels are currently at Watch, Replace soon, or End of life."}
+          </p>
+        ) : (
+          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+            {lifeStats.lowLifePanels.slice(0, 12).map(({ panel, cycles, designCycles, remainingPercent, level }) => (
+              <div
+                key={panel.panelId}
+                className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs"
+              >
+                <div>
+                  <span className="font-mono font-bold text-white">{panel.serialNumber}</span>{" "}
+                  <span className="text-slate-400">({panel.panelCode})</span>
+                  <div className="text-[10px] text-slate-500">{panel.currentLocation}</div>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <span className="font-mono text-slate-300">
+                    {cycles} / {designCycles}
+                  </span>
+                  <span className="font-mono font-bold text-white">{remainingPercent}%</span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${lifeLevelColorClass(level)}`}>
+                    {lifeLevelLabel(level, isAmharic)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

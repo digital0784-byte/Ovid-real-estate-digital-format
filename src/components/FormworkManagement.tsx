@@ -67,6 +67,17 @@ import { PanelTraceabilityModule } from "./PanelTraceabilityModule";
 import { MASTER_PANEL_DATABASE } from "../data/panelMasterDatabase";
 import { QrCodeView } from "./QrCodeView";
 import { QrScannerModal, ScannedQrPayload } from "./QrScannerModal";
+import { DesignCyclesSettingsCard } from "./DesignCyclesSettingsCard";
+import {
+  computePanelLife,
+  getDesignCycles,
+  getPanelCycles,
+  lifeLevelColorClass,
+  lifeLevelLabel,
+  nextCastingCycle,
+  PanelDesignLifeSettings,
+  PanelLifeLevel,
+} from "../services/panelLifeService";
 import { 
   AluminumFormworkPanel, 
   PanelMovementLog, 
@@ -84,6 +95,36 @@ import {
   SiteReceivingReport,
   InventoryAuditRecord
 } from "../types";
+
+export const applyPanelRelocation = (
+  panel: AluminumFormworkPanel,
+  destination: string,
+  zone: string
+): AluminumFormworkPanel => {
+  const destLower = String(destination || "").toLowerCase();
+  return {
+    ...panel,
+    location: destination,
+    zone,
+    status:
+      destLower.includes("scrap") || destLower.includes("repair")
+        ? PanelStatus.UNDER_REPAIR
+        : PanelStatus.IN_USE,
+  };
+};
+
+export const computeFormworkPanelRepairMetrics = (
+  panelId: string,
+  records: PanelRepairRecord[]
+): { maintenanceCount: number; totalRepairCost: number } => {
+  const matching = records.filter((r) => r.panelId === panelId);
+  const maintenanceCount = matching.length;
+  const totalRepairCost = matching.reduce((sum, r) => {
+    const c = Number(r.cost);
+    return sum + (Number.isFinite(c) && c > 0 ? c : 0);
+  }, 0);
+  return { maintenanceCount, totalRepairCost };
+};
 
 interface FormworkManagementProps {
   isAmharic: boolean;
@@ -164,6 +205,12 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   const [typeFilter, setTypeFilter] = useState<string>("All");
   const [statusFilter, setStatusFilter] = useState<string>("All");
   const [locationFilter, setLocationFilter] = useState<string>("All");
+  const [lifeFilter, setLifeFilter] = useState<"All" | "LOW_LIFE" | PanelLifeLevel>("All");
+  const [selectedPanelIds, setSelectedPanelIds] = useState<string[]>([]);
+  const [lifeSettings, setLifeSettings] = useState<PanelDesignLifeSettings>(() =>
+    DbService.getCachedPanelLifeSettings()
+  );
+  const [selectedPanelForDetails, setSelectedPanelForDetails] = useState<AluminumFormworkPanel | null>(null);
 
   // --- Modal States ---
   const [showAddShipmentModal, setShowAddShipmentModal] = useState(false);
@@ -209,6 +256,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   const [newPanelFloor, setNewPanelFloor] = useState<number>(4);
   const [newPanelBuilding, setNewPanelBuilding] = useState("Block A");
   const [newPanelPhoto, setNewPanelPhoto] = useState("");
+  const [newPanelCyclesUsed, setNewPanelCyclesUsed] = useState<number>(0);
 
   // Move Panel Form
   const [moveDestination, setMoveDestination] = useState("Digital Saris Block B");
@@ -339,7 +387,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   // --- AI Alerts States ---
   const [aiAlerts, setAiAlerts] = useState<any[]>([
     { id: 1, type: "Low Stock Alert", msg: "Central Bole Warehouse is below minimum stock (380 panels remaining, threshold 500)", severity: "high", date: "Just now" },
-    { id: 2, type: "Overused Panel Warning", msg: "Panel AFP-1004 has exceeded 50 pours (current: 56 pours). Preventive inspection required.", severity: "medium", date: "10 mins ago" },
+    { id: 2, type: "Service Life Inspection", msg: "Panels reaching Watch or Replace Soon service-life thresholds require preventive flatness inspection.", severity: "medium", date: "10 mins ago" },
     { id: 3, type: "Delayed Delivery Risk", msg: "MTN-2026-072101 driver has reported route congestion on Bole Road. Risk of 45-min site arrival delay.", severity: "low", date: "25 mins ago" },
     { id: 4, type: "Wrong Site Delivery Alert", msg: "Truck plate AA-3-B44502 was flagged outside authorized geo-fence. Verify actual coordinates.", severity: "high", date: "1 hour ago" },
   ]);
@@ -369,6 +417,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
       const dbTransfers = await DbService.getDispatchTransfers();
       const dbReceiving = await DbService.getSiteReceivingReports();
       const dbAudits = await DbService.getInventoryAudits();
+      const dbLifeSettings = await DbService.getPanelLifeSettings();
 
       setPanels(dbPanels);
       setMovementLogs(dbMovements);
@@ -380,6 +429,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
       setDispatchTransfers(dbTransfers);
       setReceivingReports(dbReceiving);
       setInventoryAudits(dbAudits);
+      setLifeSettings(dbLifeSettings);
 
       if (dbZones.length > 0) {
         setSelectedZoneId(dbZones[0].id);
@@ -642,13 +692,46 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   }, [scannerActive]);
 
   // --- Helper calculations ---
+  const getLifeForPanel = (panel: AluminumFormworkPanel) => {
+    const cycles = getPanelCycles(panel);
+    const designCycles = getDesignCycles(panel, lifeSettings.perType, lifeSettings.defaultCycles);
+    return computePanelLife(cycles, designCycles);
+  };
+
   const totalPanelsCount = panels.reduce((sum, p) => sum + p.quantity, 0);
   const inUseCount = panels.filter(p => p.status === PanelStatus.IN_USE).reduce((sum, p) => sum + p.quantity, 0);
   const activeCount = panels.filter(p => p.status === PanelStatus.ACTIVE).reduce((sum, p) => sum + p.quantity, 0);
   const damagedCount = panels.filter(p => p.status === PanelStatus.DAMAGED).reduce((sum, p) => sum + p.quantity, 0);
   const underRepairCount = panels.filter(p => p.status === PanelStatus.UNDER_REPAIR).reduce((sum, p) => sum + p.quantity, 0);
   const missingCount = panels.filter(p => p.status === PanelStatus.MISSING).reduce((sum, p) => sum + p.quantity, 0);
-  const totalUsageCycles = panels.reduce((sum, p) => sum + p.usageCount, 0);
+  const totalUsageCycles = panels.reduce((sum, p) => sum + getPanelCycles(p), 0);
+
+  const panelsWithLife = panels.map((panel) => ({
+    panel,
+    life: getLifeForPanel(panel),
+  }));
+  const avgRemainingLifePercent =
+    panelsWithLife.length > 0
+      ? Math.round(
+          panelsWithLife.reduce((sum, item) => sum + item.life.remainingPercent, 0) /
+            panelsWithLife.length
+        )
+      : 100;
+  const lifeCountsByLevel: Record<PanelLifeLevel, number> = {
+    NEW: panelsWithLife.filter((x) => x.life.level === "NEW").length,
+    GOOD: panelsWithLife.filter((x) => x.life.level === "GOOD").length,
+    WATCH: panelsWithLife.filter((x) => x.life.level === "WATCH").length,
+    REPLACE_SOON: panelsWithLife.filter((x) => x.life.level === "REPLACE_SOON").length,
+    END_OF_LIFE: panelsWithLife.filter((x) => x.life.level === "END_OF_LIFE").length,
+  };
+  const nearEndOfLifePanels = panelsWithLife
+    .filter(
+      (x) =>
+        x.life.level === "WATCH" ||
+        x.life.level === "REPLACE_SOON" ||
+        x.life.level === "END_OF_LIFE"
+    )
+    .sort((a, b) => a.life.remainingPercent - b.life.remainingPercent);
 
   // --- Chart Datasets ---
   const panelTypeData = Object.values(PanelType).map(type => {
@@ -743,6 +826,14 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     e.preventDefault();
     if (!newPanelSerial.trim()) return;
 
+    const initialCycles = Math.max(0, Math.floor(Number(newPanelCyclesUsed) || 0));
+    const designCycles = getDesignCycles(
+      { type: newPanelType },
+      lifeSettings.perType,
+      lifeSettings.defaultCycles
+    );
+    const initialLife = computePanelLife(initialCycles, designCycles);
+
     const newId = `AFP-${1000 + panels.length + 1}`;
     const newPanel: AluminumFormworkPanel = {
       id: newId,
@@ -754,7 +845,11 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
       location: newPanelLocation,
       zone: newPanelZone,
       status: newPanelStatus,
-      usageCount: 0,
+      usageCount: initialCycles,
+      castingCyclesCount: initialCycles,
+      remainingUsefulLifePercent: initialLife.remainingPercent,
+      maintenanceCount: 0,
+      totalRepairCost: 0,
       createdAt: new Date().toISOString(),
       weight: Number(newPanelWeight) || 14.5,
       floor: Number(newPanelFloor) || 4,
@@ -790,6 +885,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     setNewPanelFloor(4);
     setNewPanelBuilding("Block A");
     setNewPanelPhoto("");
+    setNewPanelCyclesUsed(0);
   };
 
   const handleMovePanel = async (e: React.FormEvent) => {
@@ -799,20 +895,11 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     const oldLocation = selectedPanelForMove.location;
     const oldZone = selectedPanelForMove.zone;
 
-    // Update panel
-    const moveDestLower = String(moveDestination || "").toLowerCase();
-    const updatedPanel: AluminumFormworkPanel = {
-      ...selectedPanelForMove,
-      location: moveDestination,
-      zone: moveZone,
-      status: moveDestLower.includes("scrap") || moveDestLower.includes("repair") 
-              ? PanelStatus.UNDER_REPAIR 
-              : PanelStatus.IN_USE,
-      // Increment usage cycle when deployed to standard construction zones
-      usageCount: moveDestLower.includes("heights") || moveDestLower.includes("saris")
-                  ? selectedPanelForMove.usageCount + 1
-                  : selectedPanelForMove.usageCount
-    };
+    const updatedPanel: AluminumFormworkPanel = applyPanelRelocation(
+      selectedPanelForMove,
+      moveDestination,
+      moveZone
+    );
 
     await DbService.updateFormworkPanel(updatedPanel);
 
@@ -851,7 +938,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
       };
       await DbService.updateFormworkPanel(updatedPanel);
     } else {
-      // If the panel doesn't exist, register it automatically as a Damaged panel
+      // If the panel doesn't exist, register it automatically as a Damaged panel starting at 0 cycles
       const newPanel: AluminumFormworkPanel = {
         id: targetPanelId,
         serialNumber: `SN-${targetPanelId}`,
@@ -862,7 +949,11 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
         location: "Warehouse / Repair Yard",
         zone: "Repair Zone",
         status: PanelStatus.DAMAGED,
-        usageCount: 1,
+        usageCount: 0,
+        castingCyclesCount: 0,
+        remainingUsefulLifePercent: 100,
+        maintenanceCount: 0,
+        totalRepairCost: 0,
         createdAt: new Date().toISOString()
       };
       await DbService.addFormworkPanel(newPanel);
@@ -901,16 +992,6 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     };
     await DbService.updatePanelDamageReport(updatedReport);
 
-    // Fetch associated panel and set status back to Active
-    const originalPanel = panels.find(p => p.id === selectedDamageReportForRepair.panelId);
-    if (originalPanel) {
-      const updatedPanel: AluminumFormworkPanel = {
-        ...originalPanel,
-        status: PanelStatus.ACTIVE
-      };
-      await DbService.updateFormworkPanel(updatedPanel);
-    }
-
     // Add repair history record
     const repairRecord: PanelRepairRecord = {
       id: `PRR-${Date.now()}`,
@@ -923,6 +1004,22 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     };
     await DbService.addPanelRepairRecord(repairRecord);
 
+    // Fetch associated panel, set status back to Active, and recompute maintenanceCount + totalRepairCost
+    const originalPanel = panels.find(p => p.id === selectedDamageReportForRepair.panelId);
+    if (originalPanel) {
+      const metrics = computeFormworkPanelRepairMetrics(
+        originalPanel.id,
+        [...repairRecords, repairRecord]
+      );
+      const updatedPanel: AluminumFormworkPanel = {
+        ...originalPanel,
+        status: PanelStatus.ACTIVE,
+        maintenanceCount: metrics.maintenanceCount,
+        totalRepairCost: metrics.totalRepairCost,
+      };
+      await DbService.updateFormworkPanel(updatedPanel);
+    }
+
     await loadData();
     setShowRepairModal(false);
     setSelectedDamageReportForRepair(null);
@@ -930,13 +1027,77 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     setRepairDetails("");
   };
 
-  const handleIncrementUsage = async (panel: AluminumFormworkPanel) => {
+  const handleCompletePourCycle = async (panel: AluminumFormworkPanel) => {
+    const nextCycles = nextCastingCycle(getPanelCycles(panel));
+    const designCycles = getDesignCycles(panel, lifeSettings.perType, lifeSettings.defaultCycles);
+    const life = computePanelLife(nextCycles, designCycles);
+    const nowIso = new Date().toISOString();
+
     const updatedPanel: AluminumFormworkPanel = {
       ...panel,
-      usageCount: panel.usageCount + 1
+      castingCyclesCount: nextCycles,
+      usageCount: nextCycles,
+      lastCycleAt: nowIso,
+      lastCycleBuilding: panel.building,
+      lastCycleFloor: panel.floor,
+      remainingUsefulLifePercent: life.remainingPercent,
     };
+
     await DbService.updateFormworkPanel(updatedPanel);
+    await DbService.addPanelMovementLog({
+      id: `PMV-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      panelId: panel.id,
+      fromLocation: panel.location,
+      fromZone: panel.zone,
+      toLocation: panel.location,
+      toZone: panel.zone,
+      timestamp: nowIso,
+      movedBy: currentUserName,
+      notes: "Casting cycle completed",
+    });
+
+    if (scannedPanel?.id === panel.id) setScannedPanel(updatedPanel);
+    if (selectedPanelForDetails?.id === panel.id) setSelectedPanelForDetails(updatedPanel);
     await loadData();
+  };
+
+  const handleBulkCompletePourCycle = async (panelIdsToComplete: string[]) => {
+    if (panelIdsToComplete.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const targetPanels = panels.filter((p) => panelIdsToComplete.includes(p.id));
+    for (let i = 0; i < targetPanels.length; i++) {
+      const panel = targetPanels[i];
+      const nextCycles = nextCastingCycle(getPanelCycles(panel));
+      const designCycles = getDesignCycles(panel, lifeSettings.perType, lifeSettings.defaultCycles);
+      const life = computePanelLife(nextCycles, designCycles);
+      const updatedPanel: AluminumFormworkPanel = {
+        ...panel,
+        castingCyclesCount: nextCycles,
+        usageCount: nextCycles,
+        lastCycleAt: nowIso,
+        lastCycleBuilding: panel.building,
+        lastCycleFloor: panel.floor,
+        remainingUsefulLifePercent: life.remainingPercent,
+      };
+      await DbService.updateFormworkPanel(updatedPanel);
+      await DbService.addPanelMovementLog({
+        id: `PMV-${Date.now()}-${i}-${Math.floor(Math.random() * 1000)}`,
+        panelId: panel.id,
+        fromLocation: panel.location,
+        fromZone: panel.zone,
+        toLocation: panel.location,
+        toZone: panel.zone,
+        timestamp: nowIso,
+        movedBy: currentUserName,
+        notes: "Casting cycle completed",
+      });
+    }
+    setSelectedPanelIds([]);
+    await loadData();
+  };
+
+  const handleIncrementUsage = async (panel: AluminumFormworkPanel) => {
+    await handleCompletePourCycle(panel);
   };
 
   const handleReportMissing = async (panel: AluminumFormworkPanel) => {
@@ -1184,6 +1345,10 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
           zone: optResults.zone,
           status: PanelStatus.ACTIVE,
           usageCount: 0,
+          castingCyclesCount: 0,
+          remainingUsefulLifePercent: 100,
+          maintenanceCount: 0,
+          totalRepairCost: 0,
           createdAt: timestamp
         };
         
@@ -1342,7 +1507,20 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     const matchesStatus = statusFilter === "All" || panel.status === statusFilter;
     const matchesLocation = locationFilter === "All" || panel.location === locationFilter;
 
-    return matchesSearch && matchesType && matchesStatus && matchesLocation;
+    let matchesLife = true;
+    if (lifeFilter !== "All") {
+      const life = getLifeForPanel(panel);
+      if (lifeFilter === "LOW_LIFE") {
+        matchesLife =
+          life.level === "WATCH" ||
+          life.level === "REPLACE_SOON" ||
+          life.level === "END_OF_LIFE";
+      } else {
+        matchesLife = life.level === lifeFilter;
+      }
+    }
+
+    return matchesSearch && matchesType && matchesStatus && matchesLocation && matchesLife;
   });
 
   return (
@@ -1637,11 +1815,21 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
             
             {/* === MASTER PANEL DATABASE VIEW === */}
             {activeSubTab === "master_db" && (
-              <PanelMasterDatabaseView
-                isAmharic={isAmharic}
-                currentUserRole={currentUserRole}
-                currentUserName={currentUserName}
-              />
+              <div className="space-y-6">
+                <DesignCyclesSettingsCard
+                  isAmharic={isAmharic}
+                  currentUserRole={currentUserRole}
+                  currentUserName={currentUserName}
+                  extraPanelTypes={panels.map(p => String(p.type))}
+                  variant="light"
+                  onSaved={(s) => setLifeSettings(s)}
+                />
+                <PanelMasterDatabaseView
+                  isAmharic={isAmharic}
+                  currentUserRole={currentUserRole}
+                  currentUserName={currentUserName}
+                />
+              </div>
             )}
 
             {/* === ACCESSORIES MASTER DATABASE VIEW === */}
@@ -1704,6 +1892,84 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                       <p className="text-xl font-bold text-slate-900">{totalUsageCycles} <span className="text-[10px] text-slate-500 font-normal">{t("pours", "ገጠማዎች")}</span></p>
                     </div>
                   </div>
+                </div>
+
+                {/* Panels near end of life card */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
+                        <AlertTriangle className="text-amber-600" size={16} />
+                        <span>{t("Panels near end of life", "የአገልግሎት ጊዜያቸው ሊያልቅ የተቃረቡ ፓነሎች")}</span>
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {t(
+                          `Fleet average remaining life: ${avgRemainingLifePercent}%`,
+                          `አማካይ ቀሪ የፓነሎች አገልግሎት ዕድሜ፡ ${avgRemainingLifePercent}%`
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLifeFilter("LOW_LIFE");
+                        setTypeFilter("All");
+                        setStatusFilter("All");
+                        setLocationFilter("All");
+                        setActiveSubTab("database");
+                      }}
+                      className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer self-start sm:self-auto"
+                    >
+                      {t("Filter Low-Life Panels", "ዝቅተኛ ዕድሜ ያላቸውን አጣራ")} ({nearEndOfLifePanels.length})
+                    </button>
+                  </div>
+
+                  {/* Level distribution counts */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                    {(["NEW", "GOOD", "WATCH", "REPLACE_SOON", "END_OF_LIFE"] as PanelLifeLevel[]).map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => {
+                          setLifeFilter(lvl);
+                          setActiveSubTab("database");
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer hover:shadow-xs ${lifeLevelColorClass(lvl)}`}
+                      >
+                        <div className="text-[10px] font-bold uppercase tracking-wider">{lifeLevelLabel(lvl, isAmharic)}</div>
+                        <div className="text-lg font-black font-mono mt-0.5">{lifeCountsByLevel[lvl]}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {nearEndOfLifePanels.length === 0 ? (
+                    <p className="text-xs text-slate-500 italic">
+                      {t("No panels currently in Watch, Replace soon, or End of life status.", "በክትትል፣ በቅርቡ ይቀየራል ወይም ያበቃ የአገልግሎት ጊዜ ደረጃ ላይ ያለ ፓነል የለም።")}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                      {nearEndOfLifePanels.map(({ panel, life }) => (
+                        <div key={panel.id} className="py-2 flex items-center justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <span className="font-mono font-bold text-slate-900">{panel.id}</span>
+                            <span className="text-slate-400 mx-1.5">•</span>
+                            <span className="text-slate-700 font-medium">{panel.type}</span>
+                            <span className="block text-[10px] text-slate-400 truncate">
+                              SN: {panel.serialNumber} • {panel.location}
+                            </span>
+                          </div>
+                          <div className="flex items-center space-x-2 shrink-0">
+                            <span className="font-mono font-bold text-slate-800">
+                              {life.cycles} / {life.designCycles}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${lifeLevelColorClass(life.level)}`}>
+                              {life.remainingPercent}% • {lifeLevelLabel(life.level, isAmharic)}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* AI Logistics Smart Control Panel & Alerts */}
@@ -2036,6 +2302,23 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                       </select>
                     </div>
 
+                    {/* Service-life filter */}
+                    <div className="flex items-center space-x-1">
+                      <select
+                        value={lifeFilter}
+                        onChange={e => setLifeFilter(e.target.value as any)}
+                        className="bg-slate-50 border border-slate-200 rounded p-1.5 text-slate-700 outline-none text-[11px]"
+                      >
+                        <option value="All">{t("All Service Life", "ሁሉም የአገልግሎት ዕድሜ")}</option>
+                        <option value="LOW_LIFE">{t("Near End of Life (Watch / Replace / Ended)", "ዝቅተኛ ቀሪ ዕድሜ")}</option>
+                        <option value="NEW">{lifeLevelLabel("NEW", isAmharic)}</option>
+                        <option value="GOOD">{lifeLevelLabel("GOOD", isAmharic)}</option>
+                        <option value="WATCH">{lifeLevelLabel("WATCH", isAmharic)}</option>
+                        <option value="REPLACE_SOON">{lifeLevelLabel("REPLACE_SOON", isAmharic)}</option>
+                        <option value="END_OF_LIFE">{lifeLevelLabel("END_OF_LIFE", isAmharic)}</option>
+                      </select>
+                    </div>
+
                     <button
                       onClick={() => setShowAddModal(true)}
                       className="ml-auto lg:ml-2 bg-red-600 text-white px-3 py-1.5 rounded-lg flex items-center space-x-1 hover:bg-red-700 font-bold transition-colors"
@@ -2047,11 +2330,56 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
 
                 </div>
 
+                {/* Bulk selection action bar */}
+                {selectedPanelIds.length > 0 && (
+                  <div className="bg-slate-900 text-white px-4 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold">
+                      {t(
+                        `${selectedPanelIds.length} panel(s) selected`,
+                        `${selectedPanelIds.length} ፓነሎች ተመርጠዋል`
+                      )}
+                    </span>
+                    <div className="flex items-center space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => handleBulkCompletePourCycle(selectedPanelIds)}
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-bold flex items-center space-x-1.5 cursor-pointer"
+                      >
+                        <RefreshCw size={12} />
+                        <span>{t("Complete pour / Strip panel", "ጣሪያ ተሞልቶ ፓነል ተፈታ")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPanelIds([])}
+                        className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-semibold cursor-pointer"
+                      >
+                        {t("Clear", "አጽዳ")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Panels Grid/Table */}
                 <div className="overflow-x-auto rounded-xl border border-slate-100">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-100 text-slate-600 font-semibold">
+                        <th className="p-3 w-8">
+                          <input
+                            type="checkbox"
+                            checked={
+                              filteredPanels.length > 0 &&
+                              filteredPanels.every((p) => selectedPanelIds.includes(p.id))
+                            }
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedPanelIds(filteredPanels.map((p) => p.id));
+                              } else {
+                                setSelectedPanelIds([]);
+                              }
+                            }}
+                          />
+                        </th>
                         <th className="p-3 font-mono">{t("Panel ID", "ፓነል መለያ")}</th>
                         <th className="p-3">{t("Serial Number", "ሲሪያል ቁጥር")}</th>
                         <th className="p-3">{t("Bundle Number", "የጥቅል ቁጥር")}</th>
@@ -2060,20 +2388,36 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                         <th className="p-3">{t("Qty", "ብዛት")}</th>
                         <th className="p-3">{t("Location", "የስራ ቦታ")}</th>
                         <th className="p-3">{t("Status", "ሁኔታ")}</th>
-                        <th className="p-3 text-center">{t("Usage Counts", "አጠቃቀም")}</th>
+                        <th className="p-3 text-center">{t("Service Life", "የአገልግሎት ዕድሜ")}</th>
                         <th className="p-3 text-right">{t("Actions", "ድርጊቶች")}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
                       {filteredPanels.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="p-8 text-center text-slate-400">
+                          <td colSpan={11} className="p-8 text-center text-slate-400">
                             {t("No aluminum panels found matching the filters.", "ከተመረጡት ማጣሪያዎች ጋር የሚስማማ የፓነል መዝገብ አልተገኘም።")}
                           </td>
                         </tr>
                       ) : (
-                        filteredPanels.map((panel, idx) => (
-                          <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                        filteredPanels.map((panel, idx) => {
+                          const life = getLifeForPanel(panel);
+                          const isChecked = selectedPanelIds.includes(panel.id);
+                          return (
+                          <tr key={panel.id || idx} className="hover:bg-slate-50 transition-colors">
+                            <td className="p-3">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  setSelectedPanelIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, panel.id]
+                                      : prev.filter((id) => id !== panel.id)
+                                  );
+                                }}
+                              />
+                            </td>
                             <td className="p-3 font-mono font-bold text-slate-900">
                               <div className="flex items-center space-x-2">
                                 <img 
@@ -2082,7 +2426,13 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                                   className="w-7 h-7 rounded border border-slate-200 object-cover shrink-0"
                                   referrerPolicy="no-referrer"
                                 />
-                                <span>{panel.id}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedPanelForDetails(panel)}
+                                  className="hover:underline text-left cursor-pointer"
+                                >
+                                  {panel.id}
+                                </button>
                               </div>
                             </td>
                             <td className="p-3 font-mono text-slate-600">{panel.serialNumber}</td>
@@ -2117,11 +2467,33 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                               </span>
                             </td>
                             <td className="p-3 text-center">
-                              <span className="font-mono bg-slate-50 px-2 py-0.5 border border-slate-150 rounded font-bold">
-                                {panel.usageCount}
-                              </span>
+                              <div className="inline-flex flex-col items-center space-y-1">
+                                <span className="font-mono font-bold text-slate-900">
+                                  {life.cycles} / {life.designCycles}
+                                </span>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${lifeLevelColorClass(life.level)}`}>
+                                  {life.remainingPercent}% • {lifeLevelLabel(life.level, isAmharic)}
+                                </span>
+                              </div>
                             </td>
-                            <td className="p-3 text-right space-x-1.5">
+                            <td className="p-3 text-right space-x-1 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedPanelForDetails(panel)}
+                                className="p-1 bg-slate-50 hover:bg-slate-100 rounded border border-slate-200 text-slate-700 inline-flex items-center justify-center"
+                                title={t("Panel Details", "የፓነል ዝርዝር")}
+                              >
+                                <Eye size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCompletePourCycle(panel)}
+                                className="px-2 py-1 bg-blue-50 hover:bg-blue-100 rounded border border-blue-200 text-blue-700 inline-flex items-center space-x-1 text-[10px] font-bold"
+                                title={t("Complete pour / Strip panel", "ጣሪያ ተሞልቶ ፓነል ተፈታ")}
+                              >
+                                <RefreshCw size={11} />
+                                <span>{t("Strip +1", "+1 ዑደት")}</span>
+                              </button>
                               {/* QR label generator button */}
                               <button
                                 onClick={() => setShowQRLabelModal(panel)}
@@ -2167,7 +2539,8 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                               </button>
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -2259,6 +2632,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
 
             {/* === USAGE CYCLES & POURS === */}
             {activeSubTab === "usage" && (
+              <div className="space-y-6">
               <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm space-y-6">
                 
                 {/* Header Information */}
@@ -2269,8 +2643,8 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                   </h3>
                   <p className="text-xs text-slate-500 max-w-3xl">
                     {t(
-                      "Aluminum formwork is rated for 150-250 pours. Track concrete casting counts per panel. Panels with high usage are automatically highlighted for safety re-alignment and quality wear analysis.",
-                      "የአሉሚኒየም ፎርምወርቆች ከ150 እስከ 250 ጊዜ ጥቅም ላይ መዋል ይችላሉ። በእያንዳንዱ ፓነል የተከናወኑ ኮንክሪት መቅዳት (pours) ድግግሞሽን ይቆጣጠሩ።"
+                      "Track concrete casting cycles and remaining useful life per panel based on the configured design cycles for each panel type.",
+                      "በእያንዳንዱ የፓነል ዓይነት የተዋቀረ የተፈቀደ ዑደት መሰረት የኮንክሪት መቅዳት ዑደቶችን እና ቀሪ የአገልግሎት ዕድሜን ይከታተሉ።"
                     )}
                   </p>
                 </div>
@@ -2282,21 +2656,24 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                   <div className="bg-red-50 p-4 rounded-xl border border-red-100 space-y-3">
                     <div className="flex items-center space-x-2 text-red-800">
                       <AlertTriangle size={18} />
-                      <span className="font-bold text-xs">{t("High Cycle Fatigue Alert (&gt; 50 Uses)", "የደህንነት ምርመራ የሚፈልጉ ፓነሎች (&gt; 50 ጊዜ የተጠቀሙባቸው)")}</span>
+                      <span className="font-bold text-xs">{t("Panels Near End of Life (Watch / Replace Soon / Ended)", "የአገልግሎት ጊዜያቸው ሊያልቅ የተቃረቡ ፓነሎች")}</span>
                     </div>
-                    <div className="space-y-2 text-[11px] text-slate-700">
-                      {panels.filter(p => p.usageCount >= 50).length === 0 ? (
+                    <div className="space-y-2 text-[11px] text-slate-700 max-h-48 overflow-y-auto">
+                      {nearEndOfLifePanels.length === 0 ? (
                         <p className="text-red-700 italic">{t("All active panel assets are safely within standard structural wear thresholds.", "ሁሉም የፓነል ንብረቶች በጥሩ ሁኔታ ላይ ናቸው።")}</p>
                       ) : (
-                        panels.filter(p => p.usageCount >= 50).map((p, idx) => (
-                          <div key={idx} className="flex justify-between items-center bg-white p-2 rounded border border-red-100">
+                        nearEndOfLifePanels.map(({ panel, life }) => (
+                          <div key={panel.id} className="flex justify-between items-center bg-white p-2 rounded border border-red-100">
                             <div>
-                              <span className="font-bold text-slate-900 font-mono">{p.id}</span>
-                              <span className="text-slate-400 block text-[10px]">{p.type} • {p.serialNumber}</span>
+                              <span className="font-bold text-slate-900 font-mono">{panel.id}</span>
+                              <span className="text-slate-400 block text-[10px]">{panel.type} • {panel.serialNumber}</span>
                             </div>
-                            <span className="bg-red-600 text-white font-bold px-2 py-0.5 rounded text-[10px] font-mono">
-                              {p.usageCount} {t("Pours", "ጊዜ")}
-                            </span>
+                            <div className="flex items-center space-x-1.5">
+                              <span className="font-mono font-bold text-slate-700">{life.cycles} / {life.designCycles}</span>
+                              <span className={`font-bold px-2 py-0.5 rounded text-[10px] border ${lifeLevelColorClass(life.level)}`}>
+                                {life.remainingPercent}% • {lifeLevelLabel(life.level, isAmharic)}
+                              </span>
+                            </div>
                           </div>
                         ))
                       )}
@@ -2311,31 +2688,97 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     </div>
                     <p className="text-xs text-slate-600">
                       {t(
-                        "When concrete casting is completed in a project zone, select and click 'Record Pour Cycle' on the panels actively deployed to instantly update their usage metrics.",
-                        "በአንድ ዞን ላይ የኮንክሪት ስራ ሲጠናቀቅ ለፓነሎች የአጠቃቀም ዑደቱን ለመጨመር ከታች ባለው ዝርዝር ላይ 'ዑደት መዝግብ' የሚለውን ይጫኑ::"
+                        "When concrete casting is completed and formwork is stripped, select panels or click 'Complete pour / Strip panel' to increment casting cycles and recalculate remaining useful life.",
+                        "የኮንክሪት መሙላት ተጠናቆ ፓነሉ ሲፈታ 'ጣሪያ ተሞልቶ ፓነል ተፈታ' የሚለውን በመጫን የዑደት ቆጠራውን እና ቀሪ የአገልግሎት ዕድሜውን ያዘምኑ።"
                       )}
                     </p>
                   </div>
 
                 </div>
 
+                {/* Bulk selection bar */}
+                {selectedPanelIds.length > 0 && (
+                  <div className="bg-slate-900 text-white px-4 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold">
+                      {t(
+                        `${selectedPanelIds.length} panel(s) selected`,
+                        `${selectedPanelIds.length} ፓነሎች ተመርጠዋል`
+                      )}
+                    </span>
+                    <div className="flex items-center space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => handleBulkCompletePourCycle(selectedPanelIds)}
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-bold flex items-center space-x-1.5 cursor-pointer"
+                      >
+                        <RefreshCw size={12} />
+                        <span>{t("Complete pour / Strip panel", "ጣሪያ ተሞልቶ ፓነል ተፈታ")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPanelIds([])}
+                        className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-semibold cursor-pointer"
+                      >
+                        {t("Clear", "አጽዳ")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Usage increment lists */}
                 <div className="overflow-x-auto rounded-xl border border-slate-100">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-100 text-slate-600 font-semibold">
+                        <th className="p-3 w-8">
+                          <input
+                            type="checkbox"
+                            checked={panels.length > 0 && panels.every((p) => selectedPanelIds.includes(p.id))}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedPanelIds(panels.map((p) => p.id));
+                              } else {
+                                setSelectedPanelIds([]);
+                              }
+                            }}
+                          />
+                        </th>
                         <th className="p-3 font-mono">{t("Panel ID", "ፓነል መለያ")}</th>
                         <th className="p-3">{t("Type", "አይነት")}</th>
                         <th className="p-3">{t("Serial Number", "ሲሪያል ቁጥር")}</th>
                         <th className="p-3">{t("Location / Zone", "የስራ ቦታ / ዞን")}</th>
-                        <th className="p-3 text-center">{t("Usage Pour Count", "ጠቅላላ ጥቅም ላይ የዋለበት")}</th>
+                        <th className="p-3 text-center">{t("Cycles / Remaining Life", "ዑደት / ቀሪ ዕድሜ")}</th>
                         <th className="p-3 text-right">{t("Quick Actions", "ፈጣን ድርጊቶች")}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {panels.map((panel, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                          <td className="p-3 font-mono font-bold text-slate-900">{panel.id}</td>
+                      {panels.map((panel, idx) => {
+                        const life = getLifeForPanel(panel);
+                        const isChecked = selectedPanelIds.includes(panel.id);
+                        return (
+                        <tr key={panel.id || idx} className="hover:bg-slate-50 transition-colors">
+                          <td className="p-3">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                setSelectedPanelIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, panel.id]
+                                    : prev.filter((id) => id !== panel.id)
+                                );
+                              }}
+                            />
+                          </td>
+                          <td className="p-3 font-mono font-bold text-slate-900">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPanelForDetails(panel)}
+                              className="hover:underline cursor-pointer"
+                            >
+                              {panel.id}
+                            </button>
+                          </td>
                           <td className="p-3 font-medium">{panel.type}</td>
                           <td className="p-3 font-mono text-slate-500">{panel.serialNumber}</td>
                           <td className="p-3">
@@ -2343,31 +2786,53 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                             <span className="block text-[10px] text-slate-400">{panel.zone}</span>
                           </td>
                           <td className="p-3 text-center">
-                            <div className="flex items-center justify-center space-x-2">
-                              <div className="w-16 bg-slate-100 rounded-full h-2 overflow-hidden">
-                                <div 
-                                  className={`h-full rounded-full ${panel.usageCount >= 50 ? 'bg-red-500' : 'bg-blue-500'}`}
-                                  style={{ width: `${Math.min((panel.usageCount / 100) * 100, 100)}%` }}
-                                />
+                            <div className="flex flex-col items-center space-y-1">
+                              <div className="flex items-center justify-center space-x-2">
+                                <div className="w-16 bg-slate-100 rounded-full h-2 overflow-hidden">
+                                  <div 
+                                    className={`h-full rounded-full ${
+                                      life.level === "END_OF_LIFE" || life.level === "REPLACE_SOON"
+                                        ? "bg-red-500"
+                                        : life.level === "WATCH"
+                                        ? "bg-amber-500"
+                                        : "bg-blue-500"
+                                    }`}
+                                    style={{ width: `${Math.min(life.usedPercent, 100)}%` }}
+                                  />
+                                </div>
+                                <span className="font-mono font-bold text-slate-900">{life.cycles} / {life.designCycles}</span>
                               </div>
-                              <span className="font-mono font-bold text-slate-900">{panel.usageCount} / 100</span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${lifeLevelColorClass(life.level)}`}>
+                                {life.remainingPercent}% • {lifeLevelLabel(life.level, isAmharic)}
+                              </span>
                             </div>
                           </td>
                           <td className="p-3 text-right">
                             <button
-                              onClick={() => handleIncrementUsage(panel)}
-                              className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1 rounded font-bold text-[10px] transition-colors inline-flex items-center space-x-1"
+                              onClick={() => handleCompletePourCycle(panel)}
+                              className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1 rounded font-bold text-[10px] transition-colors inline-flex items-center space-x-1 cursor-pointer"
                             >
-                              <RefreshCw size={10} className="animate-spin" style={{ animationDuration: "5s" }} />
-                              <span>{t("Record Pour Cycle", "ዑደት መዝግብ")}</span>
+                              <RefreshCw size={10} />
+                              <span>{t("Complete pour / Strip panel", "ጣሪያ ተሞልቶ ፓነል ተፈታ")}</span>
                             </button>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
 
+              </div>
+
+              <DesignCyclesSettingsCard
+                isAmharic={isAmharic}
+                currentUserRole={currentUserRole}
+                currentUserName={currentUserName}
+                extraPanelTypes={panels.map(p => String(p.type))}
+                variant="light"
+                onSaved={(s) => setLifeSettings(s)}
+              />
               </div>
             )}
 
@@ -3746,10 +4211,39 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                           <span className="text-slate-500">{t("Weight specifications:", "ክብደት መለኪያ፡")}</span>
                           <strong className="text-slate-900 font-mono">{scannedPanel.weight || 14.5} kg</strong>
                         </div>
-                        <div className="flex justify-between py-1 border-b border-slate-200/60">
-                          <span className="text-slate-500">{t("Cycle Pours Count:", "የአጠቃቀም ዑደት፡")}</span>
-                          <strong className="text-slate-900 font-mono">{scannedPanel.usageCount} {t("cycles", "ዑደት")}</strong>
-                        </div>
+                        {(() => {
+                          const scannedLife = getLifeForPanel(scannedPanel);
+                          const repairStats = computeFormworkPanelRepairMetrics(scannedPanel.id, repairRecords);
+                          const maintenanceCount = scannedPanel.maintenanceCount ?? repairStats.maintenanceCount;
+                          const totalRepairCost = scannedPanel.totalRepairCost ?? repairStats.totalRepairCost;
+                          return (
+                            <>
+                              <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                <span className="text-slate-500">{t("Service Life:", "የአገልግሎት ዕድሜ፡")}</span>
+                                <div className="flex items-center space-x-1.5">
+                                  <strong className="text-slate-900 font-mono">
+                                    {scannedLife.cycles} / {scannedLife.designCycles}
+                                  </strong>
+                                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border ${lifeLevelColorClass(scannedLife.level)}`}>
+                                    {scannedLife.remainingPercent}% • {lifeLevelLabel(scannedLife.level, isAmharic)}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex justify-between py-1 border-b border-slate-200/60">
+                                <span className="text-slate-500">{t("Maintenance / Cost:", "ጥገና / ወጪ፡")}</span>
+                                <strong className="text-slate-900 font-mono">
+                                  {maintenanceCount} ({totalRepairCost.toLocaleString()} ETB)
+                                </strong>
+                              </div>
+                              {scannedLife.level === "END_OF_LIFE" && (
+                                <div className="mt-2 p-2.5 rounded-lg bg-red-50 border border-red-300 text-red-800 text-[11px] font-bold flex items-center space-x-1.5">
+                                  <AlertTriangle size={14} className="text-red-600 shrink-0" />
+                                  <span>{t("Inspect and consider retiring", "መርምርና ማጡሪያ / መሰረዝን አስብበት")}</span>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                         <div className="flex justify-between py-1 border-b border-slate-200/60">
                           <span className="text-slate-500">{t("Asset Condition Status:", "የፓነል የስራ ሁኔታ፡")}</span>
                           <span 
@@ -3786,6 +4280,15 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
 
                       {/* Scaffold actions */}
                       <div className="space-y-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => handleCompletePourCycle(scannedPanel)}
+                          className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center space-x-1.5 cursor-pointer"
+                        >
+                          <RefreshCw size={14} />
+                          <span>{t("Complete pour / Strip panel", "ጣሪያ ተሞልቶ ፓነል ተፈታ")}</span>
+                        </button>
+
                         <button
                           onClick={() => {
                             setSelectedPanelForMove(scannedPanel);
@@ -4661,8 +5164,11 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     <div className="flex items-end space-x-2">
                       <button
                         onClick={() => {
-                          const headers = "Panel ID,Serial Number,Bundle Number,Size,Type,Location,Zone,Status,Usage Count,Weight (kg)\n";
-                          const rows = panels.map(p => `"${p.id}","${p.serialNumber}","${p.bundleNumber}","${p.size}","${p.type}","${p.location}","${p.zone}","${p.status}",${p.usageCount},${p.weight || 14.5}`).join("\n");
+                          const headers = "Panel ID,Serial Number,Bundle Number,Size,Type,Location,Zone,Status,Usage Count,Weight (kg),castingCycles,designCycles,remainingLifePercent,lifeLevel\n";
+                          const rows = panels.map(p => {
+                            const life = getLifeForPanel(p);
+                            return `"${p.id}","${p.serialNumber}","${p.bundleNumber}","${p.size}","${p.type}","${p.location}","${p.zone}","${p.status}",${p.usageCount},${p.weight || 14.5},${life.cycles},${life.designCycles},${life.remainingPercent},"${life.level}"`;
+                          }).join("\n");
                           const blob = new Blob([headers + rows], { type: "text/csv;charset=utf-8;" });
                           const url = URL.createObjectURL(blob);
                           const link = document.createElement("a");
@@ -5280,15 +5786,27 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">{t("Photo Reference URL", "የፎቶ ማስፈንጠሪያ")}</label>
-                <input
-                  type="url"
-                  placeholder="https://..."
-                  value={newPanelPhoto}
-                  onChange={e => setNewPanelPhoto(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-slate-800 outline-none text-xs"
-                />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">{t("Photo Reference URL", "የፎቶ ማስፈንጠሪያ")}</label>
+                  <input
+                    type="url"
+                    placeholder="https://..."
+                    value={newPanelPhoto}
+                    onChange={e => setNewPanelPhoto(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-slate-800 outline-none text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">{t("Cycles already used", "ቀድሞ የተሰራባቸው ዑደቶች")}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newPanelCyclesUsed}
+                    onChange={e => setNewPanelCyclesUsed(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-slate-800 font-mono outline-none text-xs"
+                  />
+                </div>
               </div>
 
               <div className="pt-2">
@@ -5818,6 +6336,104 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
           </motion.div>
         </div>
       )}
+
+      {/* --- PANEL SERVICE LIFE & DETAILS MODAL --- */}
+      {selectedPanelForDetails && (() => {
+        const life = getLifeForPanel(selectedPanelForDetails);
+        const repairStats = computeFormworkPanelRepairMetrics(selectedPanelForDetails.id, repairRecords);
+        const maintenanceCount = selectedPanelForDetails.maintenanceCount ?? repairStats.maintenanceCount;
+        const totalRepairCost = selectedPanelForDetails.totalRepairCost ?? repairStats.totalRepairCost;
+        return (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-100 my-auto"
+            >
+              <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 font-mono">{selectedPanelForDetails.id}</h3>
+                  <p className="text-xs text-slate-500">{selectedPanelForDetails.type} • SN: {selectedPanelForDetails.serialNumber}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPanelForDetails(null)}
+                  className="text-slate-400 hover:text-slate-600 text-xs font-bold cursor-pointer"
+                >
+                  {t("Close", "ዝጋ")}
+                </button>
+              </div>
+
+              {life.level === "END_OF_LIFE" && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold flex items-center space-x-2">
+                  <AlertTriangle size={16} className="text-red-600 shrink-0" />
+                  <span>{t("Inspect and consider retiring", "መርምርና ማጡሪያ / መሰረዝን አስብበት")}</span>
+                </div>
+              )}
+
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5 text-xs">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500">{t("Casting Cycles:", "የተሰራባቸው ዑደቶች፡")}</span>
+                  <strong className="font-mono text-slate-900">{life.cycles} / {life.designCycles}</strong>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500">{t("Remaining Useful Life:", "ቀሪ የአገልግሎት ዕድሜ፡")}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${lifeLevelColorClass(life.level)}`}>
+                    {life.remainingPercent}% • {lifeLevelLabel(life.level, isAmharic)}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500">{t("Remaining Cycles:", "ቀሪ ዑደቶች፡")}</span>
+                  <strong className="font-mono text-slate-900">{life.remainingCycles}</strong>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500">{t("Maintenance Count:", "የጥገና ብዛት፡")}</span>
+                  <strong className="font-mono text-slate-900">{maintenanceCount}</strong>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500">{t("Total Repair Cost:", "ጠቅላላ የጥገና ወጪ፡")}</span>
+                  <strong className="font-mono text-slate-900">{totalRepairCost.toLocaleString()} ETB</strong>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500">{t("Location / Zone:", "ቦታ / ዞን፡")}</span>
+                  <strong className="text-slate-900">{selectedPanelForDetails.location} ({selectedPanelForDetails.zone})</strong>
+                </div>
+                {selectedPanelForDetails.lastCycleAt && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-500">{t("Last Casting Cycle:", "የመጨረሻ ዑደት፡")}</span>
+                    <strong className="font-mono text-slate-700">{new Date(selectedPanelForDetails.lastCycleAt).toLocaleDateString()}</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center space-x-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => handleCompletePourCycle(selectedPanelForDetails)}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 cursor-pointer"
+                >
+                  <RefreshCw size={13} />
+                  <span>{t("Complete pour / Strip panel", "ጣሪያ ተሞልቶ ፓነል ተፈታ")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = selectedPanelForDetails;
+                    setSelectedPanelForDetails(null);
+                    setSelectedPanelForMove(p);
+                    setMoveDestination(p.location);
+                    setMoveZone(p.zone);
+                    setShowMoveModal(true);
+                  }}
+                  className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  {t("Move", "አዛውር")}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        );
+      })()}
 
       {/* --- REAL HARDWARE CAMERA QR SCANNER MODAL --- */}
       <QrScannerModal

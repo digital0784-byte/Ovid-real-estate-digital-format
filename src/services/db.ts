@@ -4,6 +4,7 @@ import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { 
   collection, 
   doc, 
+  getDoc,
   getDocs, 
   setDoc, 
   deleteDoc,
@@ -13,6 +14,7 @@ import {
   limit,
   runTransaction
 } from "firebase/firestore";
+import { DEFAULT_DESIGN_CYCLES, PanelDesignLifeSettings } from "./panelLifeService";
 import { 
   Worker, 
   Team, 
@@ -1028,13 +1030,17 @@ export const DbService = {
 
   // === PANEL MOVEMENT LOGS ===
   async getPanelMovementLogs(): Promise<PanelMovementLog[]> {
-    return fetchCollection<PanelMovementLog>("panelMovementLogs", initialMovementLogs);
+    const items = await fetchCollection<PanelMovementLog>("panelMovementLogs", initialMovementLogs);
+    return items.filter(x => x.id !== "formworkSettings_panelLife" && (x as any).recordType !== "panelLifeSettings");
   },
 
   subscribePanelMovementLogs(
     callback: (logs: PanelMovementLog[]) => void,
     onError?: (error: any) => void
   ): () => void {
+    const filterLogs = (list: PanelMovementLog[]) =>
+      list.filter(x => x.id !== "formworkSettings_panelLife" && (x as any).recordType !== "panelLifeSettings");
+
     if (canQueryFirestore() && db) {
       const colRef = collection(db, "panelMovementLogs");
       const unsubscribe = onSnapshot(
@@ -1047,25 +1053,172 @@ export const DbService = {
                 return { ...data, id: data.id || docSnap.id };
               });
           const reconciled = offlineEngine.reconcileWithOutbox<PanelMovementLog>("panelMovementLogs", items);
-          callback(reconciled);
+          callback(filterLogs(reconciled));
         },
         (error) => {
           handleFirestoreError(error, OperationType.GET, "panelMovementLogs");
           if (onError) onError(error);
           const cached = offlineEngine.getCache<PanelMovementLog>("panelMovementLogs", initialMovementLogs);
-          callback(cached);
+          callback(filterLogs(cached));
         }
       );
       return unsubscribe;
     } else {
       const cached = offlineEngine.getCache<PanelMovementLog>("panelMovementLogs", initialMovementLogs);
-      callback(cached);
+      callback(filterLogs(cached));
       return () => {};
     }
   },
 
   async addPanelMovementLog(log: PanelMovementLog): Promise<void> {
     await writeDocument<PanelMovementLog>("panelMovementLogs", log, initialMovementLogs);
+  },
+
+  // === PANEL LIFE SETTINGS (Reuses rules-covered "panelMovementLogs" doc "formworkSettings_panelLife") ===
+  getCachedPanelLifeSettings(): PanelDesignLifeSettings {
+    const fallback: PanelDesignLifeSettings = {
+      id: "formworkSettings_panelLife",
+      defaultCycles: DEFAULT_DESIGN_CYCLES,
+      perType: {},
+    };
+    if (typeof window === "undefined") return fallback;
+    try {
+      const raw = localStorage.getItem("digital_construction_panel_life_settings");
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return {
+        id: "formworkSettings_panelLife",
+        defaultCycles:
+          typeof parsed?.defaultCycles === "number" && Number.isFinite(parsed.defaultCycles) && parsed.defaultCycles > 0
+            ? parsed.defaultCycles
+            : DEFAULT_DESIGN_CYCLES,
+        perType: parsed?.perType && typeof parsed.perType === "object" ? parsed.perType : {},
+        updatedBy: parsed?.updatedBy,
+        updatedAt: parsed?.updatedAt,
+      };
+    } catch {
+      return fallback;
+    }
+  },
+
+  async getPanelLifeSettings(): Promise<PanelDesignLifeSettings> {
+    const cached = this.getCachedPanelLifeSettings();
+    if (canQueryFirestore() && db) {
+      try {
+        const snap = await getDoc(doc(db, "panelMovementLogs", "formworkSettings_panelLife"));
+        if (snap.exists()) {
+          const data = snap.data() as any;
+          const normalized: PanelDesignLifeSettings = {
+            id: "formworkSettings_panelLife",
+            defaultCycles:
+              typeof data?.defaultCycles === "number" && Number.isFinite(data.defaultCycles) && data.defaultCycles > 0
+                ? data.defaultCycles
+                : DEFAULT_DESIGN_CYCLES,
+            perType: data?.perType && typeof data.perType === "object" ? data.perType : {},
+            updatedBy: data?.updatedBy,
+            updatedAt: data?.updatedAt,
+          };
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem("digital_construction_panel_life_settings", JSON.stringify(normalized));
+            } catch {}
+          }
+          return normalized;
+        }
+      } catch (err) {
+        console.warn("[DbService] Failed reading panelLife settings from Firestore, using local cache:", err);
+      }
+    }
+    return cached;
+  },
+
+  async savePanelLifeSettings(settings: PanelDesignLifeSettings): Promise<void> {
+    const cleanPerType: Record<string, number> = {};
+    for (const [k, v] of Object.entries(settings.perType || {})) {
+      if (k.trim() && typeof v === "number" && Number.isFinite(v) && v > 0) {
+        cleanPerType[k.trim()] = Math.round(v);
+      }
+    }
+    const normalized: PanelDesignLifeSettings = {
+      id: "formworkSettings_panelLife",
+      defaultCycles:
+        typeof settings.defaultCycles === "number" && Number.isFinite(settings.defaultCycles) && settings.defaultCycles > 0
+          ? Math.round(settings.defaultCycles)
+          : DEFAULT_DESIGN_CYCLES,
+      perType: cleanPerType,
+      updatedBy: settings.updatedBy || "Authorized User",
+      updatedAt: settings.updatedAt || new Date().toISOString(),
+    };
+
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("digital_construction_panel_life_settings", JSON.stringify(normalized));
+        window.dispatchEvent(new CustomEvent("panel_life_settings_updated", { detail: normalized }));
+      } catch {}
+    }
+
+    const payload = sanitizeForFirestore({
+      ...normalized,
+      recordType: "panelLifeSettings",
+      panelId: "SYSTEM_PANEL_LIFE_SETTINGS",
+      fromLocation: "Settings",
+      fromZone: "Configuration",
+      toLocation: "System",
+      toZone: "Configuration",
+      timestamp: normalized.updatedAt,
+      movedBy: normalized.updatedBy,
+    });
+
+    if (isFirebaseReady && db) {
+      try {
+        await setDoc(doc(db, "panelMovementLogs", "formworkSettings_panelLife"), payload, { merge: true });
+      } catch (err: any) {
+        const isPermissionDenied =
+          err?.code === "permission-denied" ||
+          String(err?.message || "").includes("PERMISSION_DENIED");
+        if (!isPermissionDenied) {
+          offlineEngine.queueOutbox("set", "panelMovementLogs", "formworkSettings_panelLife", payload);
+        } else {
+          console.warn("[DbService] Permission denied saving panelLife settings to Firestore; cached locally.", err);
+        }
+      }
+    } else {
+      offlineEngine.queueOutbox("set", "panelMovementLogs", "formworkSettings_panelLife", payload);
+    }
+  },
+
+  subscribePanelLifeSettings(callback: (settings: PanelDesignLifeSettings) => void): () => void {
+    callback(this.getCachedPanelLifeSettings());
+    if (canQueryFirestore() && db) {
+      return onSnapshot(
+        doc(db, "panelMovementLogs", "formworkSettings_panelLife"),
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as any;
+            const normalized: PanelDesignLifeSettings = {
+              id: "formworkSettings_panelLife",
+              defaultCycles:
+                typeof data?.defaultCycles === "number" && Number.isFinite(data.defaultCycles) && data.defaultCycles > 0
+                  ? data.defaultCycles
+                  : DEFAULT_DESIGN_CYCLES,
+              perType: data?.perType && typeof data.perType === "object" ? data.perType : {},
+              updatedBy: data?.updatedBy,
+              updatedAt: data?.updatedAt,
+            };
+            if (typeof window !== "undefined") {
+              try {
+                localStorage.setItem("digital_construction_panel_life_settings", JSON.stringify(normalized));
+              } catch {}
+            }
+            callback(normalized);
+          }
+        },
+        () => {
+          callback(this.getCachedPanelLifeSettings());
+        }
+      );
+    }
+    return () => {};
   },
 
   // === PANEL DAMAGE REPORTS ===

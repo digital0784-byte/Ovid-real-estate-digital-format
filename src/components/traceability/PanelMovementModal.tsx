@@ -50,16 +50,25 @@ export const PanelMovementModal: React.FC<Props> = ({
       case "ISSUE": return "ISSUED";
       case "RETURN": return "RETURNED";
       case "INSTALL": return "INSTALLED";
+      case "DISASSEMBLE": return "DISASSEMBLED";
       case "TRANSFER": return "IN_TRANSIT";
       case "DAMAGE_REPORT": return "DAMAGED";
       case "MISSING_REPORT": return "MISSING";
+      case "REPAIR_COMPLETE": return "AVAILABLE";
       default: return panel.status;
     }
   });
 
-  const [condition, setCondition] = useState<PanelPhysicalCondition>(panel.condition);
-  const [reason, setReason] = useState("");
+  const [condition, setCondition] = useState<PanelPhysicalCondition>(
+    action === "REPAIR_COMPLETE" ? "GOOD" : panel.condition
+  );
+  const [reason, setReason] = useState(() => {
+    if (action === "DISASSEMBLE") return "Casting cycle completed";
+    if (action === "REPAIR_COMPLETE") return "Repair completed and inspected";
+    return "";
+  });
   const [notes, setNotes] = useState("");
+  const [repairCostEtb, setRepairCostEtb] = useState<number>(0);
   const [expectedReturnDate, setExpectedReturnDate] = useState("2026-10-20");
   const [requesterName, setRequesterName] = useState("Kassahun Tadesse (Team Leader)");
   
@@ -181,6 +190,25 @@ export const PanelMovementModal: React.FC<Props> = ({
         return;
       }
     } 
+    // If Repair Complete
+    else if (action === "REPAIR_COMPLETE") {
+      const res = PanelTraceabilityService.completeRepair({
+        panelId: panel.panelId,
+        repairCostEtb: Math.max(0, Number(repairCostEtb) || 0),
+        repairedBy: currentUser.name,
+        toLocation,
+        newStatus: targetStatus,
+        newCondition: condition,
+        reason,
+        notes,
+        user: currentUser
+      });
+
+      if (!res.success) {
+        setError(res.error || "Failed to complete repair");
+        return;
+      }
+    }
     // General movement
     else {
       const res = PanelTraceabilityService.recordMovement({
@@ -326,6 +354,22 @@ export const PanelMovementModal: React.FC<Props> = ({
               />
             </div>
           </div>
+
+          {/* Repair Cost input if completing repair */}
+          {action === "REPAIR_COMPLETE" && (
+            <div className="bg-emerald-950/20 border border-emerald-900/60 p-3 rounded-xl space-y-2">
+              <label className="text-[10px] text-emerald-300 block font-bold">
+                {isAmharic ? "የጥገና ወጪ (ብር)" : "Repair Cost (ETB)"}
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={repairCostEtb}
+                onChange={(e) => setRepairCostEtb(Math.max(0, Number(e.target.value) || 0))}
+                className="w-full bg-slate-950 border border-emerald-800 rounded px-2.5 py-1.5 text-white font-mono"
+              />
+            </div>
+          )}
 
           {/* Damage Specifics if reporting damage */}
           {action === "DAMAGE_REPORT" && (

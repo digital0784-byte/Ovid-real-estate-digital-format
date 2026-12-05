@@ -297,5 +297,154 @@ describe('Panel Traceability Module & Lifecycle Unit Tests', () => {
     const dimensions = PanelTraceabilityService.getDimensionsLibrary();
     expect(dimensions.length).toBeGreaterThan(0);
   });
+
+  it('increments castingCyclesCount only on DISASSEMBLE from INSTALLED or IN_USE and enforces movementId idempotency', () => {
+    const adminUser = { id: 'USER-SA', name: 'Super Admin', role: 'Super Admin' };
+    const siteUser = { id: 'USER-SM', name: 'Site Manager', role: 'Site Manager' };
+
+    const reg = PanelTraceabilityService.registerPanel(
+      {
+        panelCode: 'LIFE-TST-01',
+        serialNumber: 'AL-LIFE-001',
+        QRCode: 'DIGITAL-ERP://PANEL/AL-LIFE-001',
+        barcode: '890999000111',
+        panelType: 'Internal Wall Panel',
+        panelCategory: 'Internal Wall Panel',
+        dimensions: '1200 × 600 × 65 mm',
+        length: 1200,
+        width: 600,
+        thickness: 65,
+        condition: 'NEW',
+        status: 'INSTALLED',
+        currentLocation: 'Bole Heights → Tower A → Floor 5',
+        installationStatus: 'INSTALLED',
+        castingCyclesCount: 9,
+      },
+      adminUser
+    );
+    expect(reg.success).toBe(true);
+    const panelId = reg.panel!.panelId;
+    expect(reg.panel?.castingCyclesCount).toBe(9);
+    expect(reg.panel?.remainingUsefulLifePercent).toBe(91);
+
+    // 1. Disassemble from INSTALLED -> increments cycle from 9 to 10
+    const stripRes = PanelTraceabilityService.recordMovement({
+      movementId: 'MOV-IDEMP-001',
+      panelId,
+      action: 'DISASSEMBLE',
+      toLocation: 'Floor 5 Stripping Area',
+      newStatus: 'DISASSEMBLED',
+      reason: 'Pour cured and stripped',
+      user: siteUser,
+    });
+    expect(stripRes.success).toBe(true);
+    expect(stripRes.movement?.countedAsCycle).toBe(true);
+
+    let updated = PanelTraceabilityService.getPanels().find(p => p.panelId === panelId)!;
+    expect(updated.castingCyclesCount).toBe(10);
+    expect(updated.remainingUsefulLifePercent).toBe(90);
+    expect(updated.lastCycleAt).toBeDefined();
+
+    // 2. Repeat exact movementId -> idempotent, must NOT double-increment or duplicate log
+    const movCountBefore = PanelTraceabilityService.getMovements(panelId).length;
+    const dupRes = PanelTraceabilityService.recordMovement({
+      movementId: 'MOV-IDEMP-001',
+      panelId,
+      action: 'DISASSEMBLE',
+      toLocation: 'Floor 5 Stripping Area',
+      newStatus: 'DISASSEMBLED',
+      reason: 'Pour cured and stripped',
+      user: siteUser,
+    });
+    expect(dupRes.success).toBe(true);
+    expect(PanelTraceabilityService.getMovements(panelId).length).toBe(movCountBefore);
+    updated = PanelTraceabilityService.getPanels().find(p => p.panelId === panelId)!;
+    expect(updated.castingCyclesCount).toBe(10);
+
+    // 3. Disassemble from non-INSTALLED/non-IN_USE status (DISASSEMBLED / ASSIGNED) -> countedAsCycle: false
+    const nonCycleDisassemble = PanelTraceabilityService.recordMovement({
+      panelId,
+      action: 'DISASSEMBLE',
+      toLocation: 'Site Store',
+      newStatus: 'RETURNED',
+      reason: 'Re-stacked after strip',
+      user: siteUser,
+    });
+    expect(nonCycleDisassemble.success).toBe(true);
+    expect(nonCycleDisassemble.movement?.countedAsCycle).toBe(false);
+    updated = PanelTraceabilityService.getPanels().find(p => p.panelId === panelId)!;
+    expect(updated.castingCyclesCount).toBe(10);
+
+    // 4. Move to IN_USE then bulkDisassemble -> increments from 10 to 11
+    PanelTraceabilityService.recordMovement({
+      panelId,
+      action: 'INSTALL',
+      toLocation: 'Floor 6 Zone A',
+      newStatus: 'IN_USE',
+      reason: 'Installed for Floor 6',
+      user: adminUser,
+    });
+    const bulkRes = PanelTraceabilityService.bulkDisassemble({
+      panelIds: [panelId],
+      reason: 'Floor 6 stripped',
+      movementIdPrefix: 'BULK-F6',
+      user: siteUser,
+    });
+    expect(bulkRes.succeededCount).toBe(1);
+    updated = PanelTraceabilityService.getPanels().find(p => p.panelId === panelId)!;
+    expect(updated.castingCyclesCount).toBe(11);
+    expect(updated.remainingUsefulLifePercent).toBe(89);
+  });
+
+  it('tracks maintenanceCount and totalRepairCost on completeRepair', () => {
+    const adminUser = { id: 'USER-SA', name: 'Super Admin', role: 'Super Admin' };
+    const wmUser = { id: 'USER-WM', name: 'Dawit WM', role: 'Warehouse Manager' };
+
+    const reg = PanelTraceabilityService.registerPanel(
+      {
+        panelCode: 'REP-TST-01',
+        serialNumber: 'AL-REP-001',
+        QRCode: 'DIGITAL-ERP://PANEL/AL-REP-001',
+        barcode: '890999000222',
+        panelType: 'Slab Panel',
+        panelCategory: 'Slab Panel',
+        dimensions: '1200 × 600 × 65 mm',
+        length: 1200,
+        width: 600,
+        thickness: 65,
+        condition: 'DAMAGED',
+        status: 'UNDER_REPAIR',
+        currentLocation: 'Central Repair Workshop',
+        installationStatus: 'NOT_INSTALLED',
+      },
+      adminUser
+    );
+    expect(reg.success).toBe(true);
+    const panelId = reg.panel!.panelId;
+
+    const rep1 = PanelTraceabilityService.completeRepair({
+      panelId,
+      repairCostEtb: 1500,
+      repairedBy: 'Workshop Team',
+      toLocation: 'Central Warehouse A',
+      newStatus: 'AVAILABLE',
+      newCondition: 'GOOD',
+      reason: 'Face dent repaired and coated',
+      user: wmUser,
+    });
+    expect(rep1.success).toBe(true);
+
+    let panel = PanelTraceabilityService.getPanels().find(p => p.panelId === panelId)!;
+    expect(panel.maintenanceCount).toBe(1);
+    expect(panel.totalRepairCost).toBe(1500);
+    expect(panel.status).toBe('AVAILABLE');
+
+    const damages = PanelTraceabilityService.getDamageInspections().filter(
+      d => d.panelId === panelId
+    );
+    expect(damages[0].repairStatus).toBe('REPAIRED_APPROVED');
+    expect(damages[0].estimatedRepairCostEtb).toBe(1500);
+  });
 });
+
 

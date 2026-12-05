@@ -50,6 +50,7 @@ export const PanelRegistrationModal: React.FC<Props> = ({
   const [status, setStatus] = useState<PanelTraceabilityStatus>("AVAILABLE");
   const [location, setLocation] = useState("Central Warehouse A → Section B → Rack 01");
   const [warehouseId, setWarehouseId] = useState("WH-CENTRAL-01");
+  const [cyclesUsed, setCyclesUsed] = useState<number>(0);
   const [notes, setNotes] = useState("");
 
   // Stair configuration fields if Stair Panel
@@ -113,6 +114,7 @@ export const PanelRegistrationModal: React.FC<Props> = ({
         currentLocation: location,
         currentWarehouseId: warehouseId,
         installationStatus: "NOT_INSTALLED",
+        castingCyclesCount: Math.max(0, Math.floor(Number(cyclesUsed) || 0)),
         notes,
         stairConfig: isStair ? {
           riserHeightMm: riserHeight,
@@ -338,6 +340,19 @@ export const PanelRegistrationModal: React.FC<Props> = ({
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white font-medium"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="text-[10px] text-slate-400 block mb-1 font-bold">
+                {isAmharic ? "ቀድሞ የተሰራባቸው ዑደቶች" : "Cycles already used"}
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={cyclesUsed}
+                onChange={(e) => setCyclesUsed(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono"
               />
             </div>
           </div>
