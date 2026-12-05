@@ -18,6 +18,7 @@ import { InventoryReconciliationModal } from "./traceability/InventoryReconcilia
 import { DailyMovementReportModal } from "./traceability/DailyMovementReportModal";
 import { PanelRegistrationModal } from "./traceability/PanelRegistrationModal";
 import { QrReprintModal } from "./traceability/QrReprintModal";
+import { FloorCycleTimeView } from "./traceability/FloorCycleTimeView";
 import { 
   Scan, 
   Plus, 
@@ -56,7 +57,7 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
   );
 
   // Active view tab
-  const [activeTab, setActiveTab] = useState<"DASHBOARD" | "REGISTRY" | "AUDIT" | "DIMENSIONS">("DASHBOARD");
+  const [activeTab, setActiveTab] = useState<"DASHBOARD" | "REGISTRY" | "FLOOR_CYCLE" | "AUDIT" | "DIMENSIONS">("DASHBOARD");
 
   // Modals state
   const [inspectedPanel, setInspectedPanel] = useState<TraceablePanel | null>(null);
@@ -72,14 +73,18 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
     panel: TraceablePanel;
   } | null>(null);
 
-  // Audit logs state
+  // Audit logs & movements state
   const [auditLogs, setAuditLogs] = useState<PanelTraceabilityAuditLog[]>(() =>
     PanelTraceabilityService.getAuditLogs()
+  );
+  const [movements, setMovements] = useState(() =>
+    PanelTraceabilityService.getMovements()
   );
 
   const refreshData = () => {
     const updated = PanelTraceabilityService.getPanels();
     setPanels([...updated]);
+    setMovements([...PanelTraceabilityService.getMovements()]);
     setAuditLogs(PanelTraceabilityService.getAuditLogs());
     if (inspectedPanel) {
       const match = updated.find(p => p.panelId === inspectedPanel.panelId);
@@ -185,7 +190,7 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
       </div>
 
       {/* Main Navigation Subtabs */}
-      <div className="flex border-b border-slate-800 bg-slate-900/60 rounded-xl p-1 text-xs gap-1">
+      <div className="flex flex-wrap border-b border-slate-800 bg-slate-900/60 rounded-xl p-1 text-xs gap-1">
         <button
           onClick={() => setActiveTab("DASHBOARD")}
           className={`py-2 px-4 rounded-lg font-bold transition-colors cursor-pointer flex items-center space-x-2 ${
@@ -207,6 +212,16 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
           <span className="px-1.5 py-0.2 rounded-full bg-slate-800 text-[10px] font-mono font-normal">
             {panels.length}
           </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("FLOOR_CYCLE")}
+          className={`py-2 px-4 rounded-lg font-bold transition-colors cursor-pointer flex items-center space-x-2 ${
+            activeTab === "FLOOR_CYCLE" ? "bg-red-600 text-white shadow-md shadow-red-950/50" : "text-slate-400 hover:text-white hover:bg-slate-800"
+          }`}
+        >
+          <Clock size={14} />
+          <span>{isAmharic ? "ዑደት ጊዜ በወለል" : "Floor Cycle Time"}</span>
         </button>
 
         <button
@@ -268,6 +283,16 @@ export const PanelTraceabilityModule: React.FC<Props> = ({
           lifeSettings={lifeSettings}
           onRefresh={refreshData}
           currentUser={currentUser}
+        />
+      )}
+
+      {/* Tab 2b: Floor Cycle Time */}
+      {activeTab === "FLOOR_CYCLE" && (
+        <FloorCycleTimeView
+          movements={movements}
+          isAmharic={isAmharic}
+          currentUserRole={currentUserRole}
+          currentUserName={currentUserName}
         />
       )}
 

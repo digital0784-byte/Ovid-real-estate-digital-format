@@ -15,6 +15,7 @@ import {
   runTransaction
 } from "firebase/firestore";
 import { DEFAULT_DESIGN_CYCLES, PanelDesignLifeSettings } from "./panelLifeService";
+import { DEFAULT_FLOOR_CYCLE_SETTINGS, FloorCycleSettings } from "./floorCycleService";
 import { 
   Worker, 
   Team, 
@@ -1031,7 +1032,12 @@ export const DbService = {
   // === PANEL MOVEMENT LOGS ===
   async getPanelMovementLogs(): Promise<PanelMovementLog[]> {
     const items = await fetchCollection<PanelMovementLog>("panelMovementLogs", initialMovementLogs);
-    return items.filter(x => x.id !== "formworkSettings_panelLife" && (x as any).recordType !== "panelLifeSettings");
+    return items.filter(
+      x =>
+        !x.id?.startsWith("formworkSettings_") &&
+        (x as any).recordType !== "panelLifeSettings" &&
+        (x as any).recordType !== "floorCycleSettings"
+    );
   },
 
   subscribePanelMovementLogs(
@@ -1039,7 +1045,12 @@ export const DbService = {
     onError?: (error: any) => void
   ): () => void {
     const filterLogs = (list: PanelMovementLog[]) =>
-      list.filter(x => x.id !== "formworkSettings_panelLife" && (x as any).recordType !== "panelLifeSettings");
+      list.filter(
+        x =>
+          !x.id?.startsWith("formworkSettings_") &&
+          (x as any).recordType !== "panelLifeSettings" &&
+          (x as any).recordType !== "floorCycleSettings"
+      );
 
     if (canQueryFirestore() && db) {
       const colRef = collection(db, "panelMovementLogs");
@@ -1221,6 +1232,157 @@ export const DbService = {
     return () => {};
   },
 
+  // === FLOOR CYCLE SETTINGS (Reuses rules-covered "panelMovementLogs" doc "formworkSettings_floorCycle_<siteId>") ===
+  getFloorCycleSettingsDocId(siteId?: string): string {
+    const safeKey = (siteId && siteId !== "ALL" ? siteId.trim() : "default").replace(/[^a-zA-Z0-9_-]/g, "_");
+    return `formworkSettings_floorCycle_${safeKey || "default"}`;
+  },
+
+  normalizeFloorCycleSettings(raw: any): FloorCycleSettings {
+    const targetDays =
+      typeof raw?.targetDays === "number" && Number.isFinite(raw.targetDays) && raw.targetDays > 0
+        ? Math.round(raw.targetDays * 10) / 10
+        : DEFAULT_FLOOR_CYCLE_SETTINGS.targetDays;
+    const warnDaysRaw =
+      typeof raw?.warnDays === "number" && Number.isFinite(raw.warnDays) && raw.warnDays > 0
+        ? Math.round(raw.warnDays * 10) / 10
+        : DEFAULT_FLOOR_CYCLE_SETTINGS.warnDays;
+    const warnDays = Math.max(targetDays, warnDaysRaw);
+    const baselineDays =
+      typeof raw?.baselineDays === "number" && Number.isFinite(raw.baselineDays) && raw.baselineDays > 0
+        ? Math.round(raw.baselineDays * 10) / 10
+        : DEFAULT_FLOOR_CYCLE_SETTINGS.baselineDays;
+    return {
+      targetDays,
+      warnDays,
+      baselineDays,
+      excludeSundays: Boolean(raw?.excludeSundays),
+    };
+  },
+
+  getCachedFloorCycleSettings(siteId?: string): FloorCycleSettings {
+    const fallback: FloorCycleSettings = { ...DEFAULT_FLOOR_CYCLE_SETTINGS };
+    if (typeof window === "undefined") return fallback;
+    const docId = this.getFloorCycleSettingsDocId(siteId);
+    try {
+      const raw =
+        localStorage.getItem(`digital_construction_${docId}`) ||
+        (siteId ? localStorage.getItem("digital_construction_formworkSettings_floorCycle_default") : null);
+      if (!raw) return fallback;
+      return this.normalizeFloorCycleSettings(JSON.parse(raw));
+    } catch {
+      return fallback;
+    }
+  },
+
+  async getFloorCycleSettings(siteId?: string): Promise<FloorCycleSettings> {
+    const docId = this.getFloorCycleSettingsDocId(siteId);
+    const cached = this.getCachedFloorCycleSettings(siteId);
+    if (canQueryFirestore() && db) {
+      try {
+        const snap = await getDoc(doc(db, "panelMovementLogs", docId));
+        if (snap.exists()) {
+          const normalized = this.normalizeFloorCycleSettings(snap.data());
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem(`digital_construction_${docId}`, JSON.stringify(normalized));
+            } catch {}
+          }
+          return normalized;
+        }
+      } catch (err) {
+        console.warn("[DbService] Failed reading floorCycle settings from Firestore, using local cache:", err);
+      }
+    }
+    return cached;
+  },
+
+  async saveFloorCycleSettings(
+    settings: FloorCycleSettings,
+    siteId?: string,
+    updatedBy?: string
+  ): Promise<FloorCycleSettings> {
+    const docId = this.getFloorCycleSettingsDocId(siteId);
+    const normalized = this.normalizeFloorCycleSettings(settings);
+    const updatedAt = new Date().toISOString();
+
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(`digital_construction_${docId}`, JSON.stringify(normalized));
+        window.dispatchEvent(
+          new CustomEvent("floor_cycle_settings_updated", {
+            detail: { siteId: siteId || "default", settings: normalized },
+          })
+        );
+      } catch {}
+    }
+
+    const payload = sanitizeForFirestore({
+      id: docId,
+      siteId: siteId && siteId !== "ALL" ? siteId : "default",
+      ...normalized,
+      recordType: "floorCycleSettings",
+      panelId: "SYSTEM_FLOOR_CYCLE_SETTINGS",
+      fromLocation: "Settings",
+      fromZone: "Configuration",
+      toLocation: "System",
+      toZone: "Configuration",
+      timestamp: updatedAt,
+      movedBy: updatedBy || "Authorized User",
+      updatedBy: updatedBy || "Authorized User",
+      updatedAt,
+    });
+
+    if (isFirebaseReady && db) {
+      try {
+        await setDoc(doc(db, "panelMovementLogs", docId), payload, { merge: true });
+      } catch (err: any) {
+        const isPermissionDenied =
+          err?.code === "permission-denied" ||
+          String(err?.message || "").includes("PERMISSION_DENIED");
+        if (!isPermissionDenied) {
+          offlineEngine.queueOutbox("set", "panelMovementLogs", docId, payload);
+        } else {
+          console.warn("[DbService] Permission denied saving floorCycle settings to Firestore; cached locally.", err);
+        }
+      }
+    } else {
+      offlineEngine.queueOutbox("set", "panelMovementLogs", docId, payload);
+    }
+
+    return normalized;
+  },
+
+  subscribeFloorCycleSettings(
+    siteId: string | undefined,
+    callback: (settings: FloorCycleSettings) => void
+  ): () => void {
+    const docId = this.getFloorCycleSettingsDocId(siteId);
+    callback(this.getCachedFloorCycleSettings(siteId));
+    if (canQueryFirestore() && db) {
+      return onSnapshot(
+        doc(db, "panelMovementLogs", docId),
+        (snap) => {
+          if (snap.exists()) {
+            const normalized = this.normalizeFloorCycleSettings(snap.data());
+            if (typeof window !== "undefined") {
+              try {
+                localStorage.setItem(`digital_construction_${docId}`, JSON.stringify(normalized));
+              } catch {}
+            }
+            callback(normalized);
+          } else {
+            callback(this.getCachedFloorCycleSettings(siteId));
+          }
+        },
+        () => {
+          callback(this.getCachedFloorCycleSettings(siteId));
+        }
+      );
+    }
+    return () => {};
+  },
+
   // === PANEL DAMAGE REPORTS ===
   async getPanelDamageReports(): Promise<PanelDamageReport[]> {
     return fetchCollection<PanelDamageReport>("panelDamageReports", initialDamageReports);
@@ -1285,6 +1447,9 @@ export const DbService = {
   },
 
   // === REGISTERED SITES ===
+  getCachedRegisteredSites(): RegisteredSite[] {
+    return offlineEngine.getCache<RegisteredSite>("registeredSites", initialRegisteredSites);
+  },
   async getRegisteredSites(): Promise<RegisteredSite[]> {
     return fetchCollection<RegisteredSite>("registeredSites", initialRegisteredSites);
   },

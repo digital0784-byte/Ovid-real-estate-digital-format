@@ -1,9 +1,10 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { 
   TraceablePanel, 
   PanelTraceabilityStatus, 
-  PanelPhysicalCondition
+  PanelPhysicalCondition,
+  RegisteredSite
 } from "../../types";
 import { PanelTraceabilityService } from "../../services/panelTraceabilityService";
 import {
@@ -24,7 +25,8 @@ import {
   Plus, 
   Printer,
   X,
-  CheckSquare
+  CheckSquare,
+  AlertTriangle
 } from "lucide-react";
 
 export type RegistryLifeFilter = "ALL" | "LOW_LIFE" | PanelLifeLevel;
@@ -58,13 +60,57 @@ export const PanelRegistryTable: React.FC<Props> = ({
   onRefresh,
   currentUser
 }) => {
+  const t = (en: string, am: string) => (isAmharic ? am : en);
+
   const [searchTerm, setSearchTerm] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("ALL");
   const [filterCondition, setFilterCondition] = useState<string>("ALL");
   const [localLifeFilter, setLocalLifeFilter] = useState<RegistryLifeFilter>("ALL");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkMessage, setBulkMessage] = useState<string>("");
+  const [bulkError, setBulkError] = useState<string>("");
   const [viewQrPanel, setViewQrPanel] = useState<TraceablePanel | null>(null);
+
+  const [sites, setSites] = useState<RegisteredSite[]>(() =>
+    DbService.getCachedRegisteredSites()
+  );
+  const [bulkSiteId, setBulkSiteId] = useState<string>(() => DbService.getCachedRegisteredSites()[0]?.id || "");
+  const [bulkBuilding, setBulkBuilding] = useState<string>("");
+  const [bulkFloor, setBulkFloor] = useState<string>("");
+  const [bulkZone, setBulkZone] = useState<string>("");
+
+  useEffect(() => {
+    DbService.getRegisteredSites()
+      .then((loaded) => {
+        if (loaded && loaded.length > 0) setSites(loaded);
+      })
+      .catch(() => {});
+  }, []);
+
+  const selectedBulkSite = useMemo(
+    () => sites.find(s => s.id === bulkSiteId) || sites[0],
+    [sites, bulkSiteId]
+  );
+
+  const bulkFloorOptions = useMemo(() => {
+    const count = Math.max(0, Number(selectedBulkSite?.floorsCount) || 0);
+    const list: string[] = ["Ground"];
+    for (let i = 1; i <= count; i++) {
+      list.push(`Floor ${i}`);
+    }
+    if (bulkFloor && !list.includes(bulkFloor)) list.push(bulkFloor);
+    return list;
+  }, [selectedBulkSite, bulkFloor]);
+
+  const bulkZoneOptions = useMemo(() => {
+    const count = Math.max(0, Number(selectedBulkSite?.zonesPerFloor) || 0);
+    const list: string[] = [];
+    for (let i = 1; i <= count; i++) {
+      list.push(`Zone ${String(i).padStart(2, "0")}`);
+    }
+    if (bulkZone && !list.includes(bulkZone)) list.push(bulkZone);
+    return list;
+  }, [selectedBulkSite, bulkZone]);
 
   const activeLifeFilter = lifeFilter ?? localLifeFilter;
   const setActiveLifeFilter = onLifeFilterChange ?? setLocalLifeFilter;
@@ -136,27 +182,65 @@ export const PanelRegistryTable: React.FC<Props> = ({
     });
   }, [panels, selectedStatus, filterCategory, filterCondition, activeLifeFilter, effectiveSettings, searchTerm]);
 
+  const syncBulkDefaults = (nextIds: string[]) => {
+    setBulkError("");
+    if (nextIds.length === 0) return;
+    const first = panels.find(p => p.panelId === nextIds[0]);
+    if (first) {
+      if (!bulkBuilding && first.currentBuildingId) setBulkBuilding(first.currentBuildingId);
+      if (!bulkFloor && first.currentFloorId) setBulkFloor(first.currentFloorId);
+      if (!bulkZone && first.currentZoneId) setBulkZone(first.currentZoneId);
+      if (first.currentSiteId) setBulkSiteId(first.currentSiteId);
+    }
+  };
+
   const toggleSelection = (panelId: string) => {
-    setSelectedIds(prev =>
-      prev.includes(panelId) ? prev.filter(id => id !== panelId) : [...prev, panelId]
-    );
+    setSelectedIds(prev => {
+      const next = prev.includes(panelId)
+        ? prev.filter(id => id !== panelId)
+        : [...prev, panelId];
+      syncBulkDefaults(next);
+      return next;
+    });
   };
 
   const toggleAllVisible = () => {
     const visibleIds = filteredPanels.map(p => p.panelId);
     const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIds.includes(id));
     if (allSelected) {
-      setSelectedIds(prev => prev.filter(id => !visibleIds.includes(id)));
+      const next = selectedIds.filter(id => !visibleIds.includes(id));
+      setSelectedIds(next);
     } else {
-      setSelectedIds(Array.from(new Set([...selectedIds, ...visibleIds])));
+      const next = Array.from(new Set([...selectedIds, ...visibleIds]));
+      syncBulkDefaults(next);
+      setSelectedIds(next);
     }
   };
 
   const handleBulkStrip = () => {
     if (selectedIds.length === 0) return;
+    setBulkError("");
+    if (!bulkBuilding.trim() || !bulkFloor.trim()) {
+      setBulkError(t("Select building and floor", "እባክዎ ህንፃ እና ወለል ይምረጡ"));
+      return;
+    }
+
     const actor = currentUser || { id: "USER-ADMIN-01", name: "Administrator", role: "Super Admin" };
     const result = PanelTraceabilityService.bulkDisassemble({
       panelIds: selectedIds,
+      siteId: selectedBulkSite?.id || bulkSiteId || undefined,
+      siteName: selectedBulkSite?.projectName,
+      buildingId: bulkBuilding.trim(),
+      floorId: bulkFloor.trim(),
+      zoneId: bulkZone.trim() || undefined,
+      toLocation: [
+        selectedBulkSite?.projectName || bulkSiteId,
+        bulkBuilding.trim(),
+        bulkFloor.trim(),
+        bulkZone.trim(),
+      ]
+        .filter(Boolean)
+        .join(" → "),
       reason: "Casting cycle completed — bulk panel strip",
       notes: "Bulk pour completion from Panel Master Registry",
       user: actor,
@@ -291,33 +375,90 @@ export const PanelRegistryTable: React.FC<Props> = ({
 
       {/* Bulk Action Bar */}
       {(selectedIds.length > 0 || bulkMessage) && (
-        <div className="bg-slate-900 border border-amber-700/60 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center space-x-2 text-amber-300 font-semibold">
-            <CheckSquare size={14} />
-            <span>
-              {bulkMessage
-                ? bulkMessage
-                : isAmharic
-                  ? `${selectedIds.length} ፓነሎች ተመርጠዋል`
-                  : `${selectedIds.length} panel(s) selected`}
-            </span>
+        <div className="bg-slate-900 border border-amber-700/60 rounded-xl px-4 py-3 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center space-x-2 text-amber-300 font-semibold">
+              <CheckSquare size={14} />
+              <span>
+                {bulkMessage
+                  ? bulkMessage
+                  : isAmharic
+                    ? `${selectedIds.length} ፓነሎች ተመርጠዋል`
+                    : `${selectedIds.length} panel(s) selected`}
+              </span>
+            </div>
+            {selectedIds.length > 0 && canDisassemble && (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label={t("Site", "ሳይት")}
+                  value={bulkSiteId}
+                  onChange={(e) => setBulkSiteId(e.target.value)}
+                  className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white"
+                >
+                  {sites.map((s) => (
+                    <option key={s.id} value={s.id}>{s.projectName}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  aria-label={t("Building", "ህንፃ")}
+                  placeholder={t("Building *", "ህንፃ *")}
+                  value={bulkBuilding}
+                  onChange={(e) => {
+                    setBulkBuilding(e.target.value);
+                    if (bulkError) setBulkError("");
+                  }}
+                  className="w-28 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white placeholder-slate-500"
+                />
+                <select
+                  aria-label={t("Floor", "ወለል")}
+                  value={bulkFloor}
+                  onChange={(e) => {
+                    setBulkFloor(e.target.value);
+                    if (bulkError) setBulkError("");
+                  }}
+                  className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white"
+                >
+                  <option value="">{t("Floor *", "ወለል *")}</option>
+                  {bulkFloorOptions.map((fl) => (
+                    <option key={fl} value={fl}>{fl}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label={t("Zone", "ዞን")}
+                  value={bulkZone}
+                  onChange={(e) => setBulkZone(e.target.value)}
+                  className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white"
+                >
+                  <option value="">{t("No zone", "ዞን የለም")}</option>
+                  {bulkZoneOptions.map((z) => (
+                    <option key={z} value={z}>{z}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleBulkStrip}
+                  className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg font-bold cursor-pointer"
+                >
+                  {isAmharic ? "ጣሪያ ተሞልቶ ፓነል ተፈታ" : "Complete pour / Strip panel"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedIds([]);
+                    setBulkError("");
+                  }}
+                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-semibold cursor-pointer"
+                >
+                  {isAmharic ? "አጽዳ" : "Clear"}
+                </button>
+              </div>
+            )}
           </div>
-          {selectedIds.length > 0 && canDisassemble && (
-            <div className="flex items-center space-x-2">
-              <button
-                type="button"
-                onClick={handleBulkStrip}
-                className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg font-bold cursor-pointer"
-              >
-                {isAmharic ? "ጣሪያ ተሞልቶ ፓነል ተፈታ" : "Complete pour / Strip panel"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedIds([])}
-                className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-semibold cursor-pointer"
-              >
-                {isAmharic ? "አጽዳ" : "Clear"}
-              </button>
+          {bulkError && (
+            <div className="flex items-center space-x-1.5 text-red-300 bg-red-950/60 border border-red-800 rounded-lg px-3 py-1.5">
+              <AlertTriangle size={13} className="shrink-0 text-red-400" />
+              <span>{bulkError}</span>
             </div>
           )}
         </div>

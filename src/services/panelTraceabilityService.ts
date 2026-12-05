@@ -1146,6 +1146,12 @@ export class PanelTraceabilityService {
   static bulkDisassemble(params: {
     panelIds: string[];
     toLocation?: string;
+    siteId?: string;
+    siteName?: string;
+    projectId?: string;
+    buildingId?: string;
+    floorId?: string;
+    zoneId?: string;
     reason: string;
     notes?: string;
     movementIdPrefix?: string;
@@ -1167,6 +1173,12 @@ export class PanelTraceabilityService {
         toLocation: params.toLocation || existing?.currentLocation || "Site Stripping Zone",
         newStatus: "DISASSEMBLED",
         installationStatus: "DISASSEMBLED",
+        siteId: params.siteId,
+        siteName: params.siteName,
+        projectId: params.projectId,
+        buildingId: params.buildingId,
+        floorId: params.floorId,
+        zoneId: params.zoneId,
         reason: params.reason,
         notes: params.notes,
         user: params.user

@@ -1,23 +1,17 @@
-import React, { useState } from "react";
-import { 
-  TraceablePanel, 
-  PanelTraceabilityStatus, 
-  PanelPhysicalCondition, 
-  PanelTraceabilityAction 
+import React, { useState, useEffect, useMemo } from "react";
+import {
+  TraceablePanel,
+  PanelTraceabilityStatus,
+  PanelPhysicalCondition,
+  PanelTraceabilityAction,
+  RegisteredSite,
 } from "../../types";
 import { PanelTraceabilityService } from "../../services/panelTraceabilityService";
-import { 
-  X, 
-  ArrowRight, 
-  Building2, 
-  MapPin, 
-  AlertTriangle, 
-  CheckCircle, 
-  Calendar, 
-  User, 
-  RotateCcw,
-  Camera,
-  Layers
+import { DbService } from "../../services/db";
+import {
+  X,
+  AlertTriangle,
+  CheckCircle,
 } from "lucide-react";
 
 interface Props {
@@ -35,27 +29,99 @@ export const PanelMovementModal: React.FC<Props> = ({
   onClose,
   onSuccess,
   isAmharic,
-  currentUser
+  currentUser,
 }) => {
-  // Destination location fields (Hierarchy: Warehouse → Site → Store → Project → Building → Floor → Zone)
+  const t = (en: string, am: string) => (isAmharic ? am : en);
+
+  const [sites, setSites] = useState<RegisteredSite[]>(() =>
+    DbService.getCachedRegisteredSites()
+  );
+
+  useEffect(() => {
+    DbService.getRegisteredSites()
+      .then((loaded) => {
+        if (loaded && loaded.length > 0) setSites(loaded);
+      })
+      .catch(() => {});
+  }, []);
+
+  const [siteId, setSiteId] = useState<string>(() => {
+    if (panel.currentSiteId) return panel.currentSiteId;
+    const cached = DbService.getCachedRegisteredSites();
+    return cached[0]?.id || "";
+  });
   const [project, setProject] = useState(panel.currentProjectId || "PRJ-001");
-  const [building, setBuilding] = useState(panel.currentBuildingId || "Tower A");
-  const [floor, setFloor] = useState(panel.currentFloorId || "Floor 12");
-  const [zone, setZone] = useState(panel.currentZoneId || "Zone 02");
+  const [building, setBuilding] = useState(panel.currentBuildingId || "");
+  const [floor, setFloor] = useState(panel.currentFloorId || "");
+  const [zone, setZone] = useState(panel.currentZoneId || "");
   const [customLocation, setCustomLocation] = useState("");
-  
+
+  const selectedSite = useMemo(
+    () =>
+      sites.find((s) => s.id === siteId) ||
+      sites.find((s) => s.projectName === panel.currentProjectId) ||
+      sites[0],
+    [sites, siteId, panel.currentProjectId]
+  );
+
+  const floorOptions = useMemo(() => {
+    const count = Math.max(0, Number(selectedSite?.floorsCount) || 0);
+    const list: string[] = ["Ground"];
+    for (let i = 1; i <= count; i++) {
+      list.push(`Floor ${i}`);
+    }
+    if (floor && !list.includes(floor)) {
+      list.push(floor);
+    }
+    return list;
+  }, [selectedSite, floor]);
+
+  const zoneOptions = useMemo(() => {
+    const count = Math.max(0, Number(selectedSite?.zonesPerFloor) || 0);
+    const list: string[] = [];
+    for (let i = 1; i <= count; i++) {
+      list.push(`Zone ${String(i).padStart(2, "0")}`);
+    }
+    if (zone && !list.includes(zone)) {
+      list.push(zone);
+    }
+    return list;
+  }, [selectedSite, zone]);
+
+  const buildingSuggestions = useMemo(() => {
+    const count = Math.max(0, Number(selectedSite?.buildingsCount) || 0);
+    const list: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const letter = String.fromCharCode(65 + (i % 26));
+      list.push(`Building ${letter}`);
+    }
+    if (building && !list.includes(building)) {
+      list.push(building);
+    }
+    return list;
+  }, [selectedSite, building]);
+
   // Status & condition
-  const [targetStatus, setTargetStatus] = useState<PanelTraceabilityStatus>(() => {
+  const [targetStatus] = useState<PanelTraceabilityStatus>(() => {
     switch (action) {
-      case "ISSUE": return "ISSUED";
-      case "RETURN": return "RETURNED";
-      case "INSTALL": return "INSTALLED";
-      case "DISASSEMBLE": return "DISASSEMBLED";
-      case "TRANSFER": return "IN_TRANSIT";
-      case "DAMAGE_REPORT": return "DAMAGED";
-      case "MISSING_REPORT": return "MISSING";
-      case "REPAIR_COMPLETE": return "AVAILABLE";
-      default: return panel.status;
+      case "ISSUE":
+        return "ISSUED";
+      case "RETURN":
+        return "RETURNED";
+      case "INSTALL":
+        return "INSTALLED";
+      case "DISASSEMBLE":
+        return "DISASSEMBLED";
+      case "TRANSFER":
+        return "IN_TRANSIT";
+      case "DAMAGE_REPORT":
+        return "DAMAGED";
+      case "MISSING_REPORT":
+        return "MISSING";
+      case "REPAIR_COMPLETE":
+        return "AVAILABLE";
+      default:
+        return panel.status;
     }
   });
 
@@ -69,13 +135,15 @@ export const PanelMovementModal: React.FC<Props> = ({
   });
   const [notes, setNotes] = useState("");
   const [repairCostEtb, setRepairCostEtb] = useState<number>(0);
-  const [expectedReturnDate, setExpectedReturnDate] = useState("2026-10-20");
-  const [requesterName, setRequesterName] = useState("Kassahun Tadesse (Team Leader)");
-  
+  const [expectedReturnDate] = useState("2026-10-20");
+  const [requesterName] = useState("Kassahun Tadesse (Team Leader)");
+
   // Damage fields
   const [damageType, setDamageType] = useState<string>("Bent / Deformed");
-  const [damageDescription, setDamageDescription] = useState("");
-  const [damageSeverity, setDamageSeverity] = useState<"MINOR" | "MODERATE" | "CRITICAL" | "SCRAP">("MINOR");
+  const [damageDescription] = useState("");
+  const [damageSeverity, setDamageSeverity] = useState<
+    "MINOR" | "MODERATE" | "CRITICAL" | "SCRAP"
+  >("MINOR");
 
   // Error state
   const [error, setError] = useState("");
@@ -84,26 +152,48 @@ export const PanelMovementModal: React.FC<Props> = ({
     e.preventDefault();
     setError("");
 
-    if (!reason.trim()) {
-      setError(isAmharic ? "እባክዎን የእንቅስቃሴውን ምክንያት ያስገቡ" : "Please provide a valid movement reason / directive.");
+    if (
+      (action === "INSTALL" || action === "DISASSEMBLE") &&
+      (!building.trim() || !floor.trim())
+    ) {
+      setError(t("Select building and floor", "እባክዎ ህንፃ እና ወለል ይምረጡ"));
       return;
     }
+
+    if (!reason.trim()) {
+      setError(
+        t(
+          "Please provide a valid movement reason / directive.",
+          "እባክዎን የእንቅስቃሴውን ምክንያት ያስገቡ"
+        )
+      );
+      return;
+    }
+
+    const activeSiteId = selectedSite?.id || siteId || panel.currentSiteId;
+    const activeSiteName = selectedSite?.projectName;
 
     // Determine target location
     let toLocation = customLocation;
     if (!toLocation) {
       if (action === "RETURN") {
         toLocation = "Bole Heights Site Store 01 (Returned & Inspected)";
-      } else if (action === "ISSUE" || action === "INSTALL") {
-        toLocation = `${project} → ${building} → ${floor} → ${zone}`;
+      } else if (
+        action === "ISSUE" ||
+        action === "INSTALL" ||
+        action === "DISASSEMBLE"
+      ) {
+        toLocation =
+          [activeSiteName || project, building.trim(), floor.trim(), zone.trim()]
+            .filter(Boolean)
+            .join(" → ") || panel.currentLocation;
       } else if (action === "TRANSFER") {
-        toLocation = `In Transit to Destination Site (${project})`;
+        toLocation = `In Transit to Destination Site (${activeSiteName || project})`;
       } else {
         toLocation = panel.currentLocation;
       }
     }
 
-    // If Damage report
     if (action === "DAMAGE_REPORT") {
       const res = PanelTraceabilityService.reportDamage(
         {
@@ -118,8 +208,11 @@ export const PanelMovementModal: React.FC<Props> = ({
           reportedByRole: currentUser.role,
           dateTime: new Date().toISOString(),
           currentLocation: panel.currentLocation,
-          repairDecision: damageSeverity === "SCRAP" ? "RETIRE_AND_SCRAP" : "TRANSFER_TO_CENTRAL_WORKSHOP",
-          repairStatus: "PENDING_ASSESSMENT"
+          repairDecision:
+            damageSeverity === "SCRAP"
+              ? "RETIRE_AND_SCRAP"
+              : "TRANSFER_TO_CENTRAL_WORKSHOP",
+          repairStatus: "PENDING_ASSESSMENT",
         },
         currentUser
       );
@@ -128,9 +221,7 @@ export const PanelMovementModal: React.FC<Props> = ({
         setError(res.error || "Failed to record damage");
         return;
       }
-    } 
-    // If Return
-    else if (action === "RETURN") {
+    } else if (action === "RETURN") {
       const res = PanelTraceabilityService.returnPanel(
         {
           returnId: `RET-${Date.now()}`,
@@ -141,13 +232,19 @@ export const PanelMovementModal: React.FC<Props> = ({
           returnedBy: requesterName,
           returnedByRole: "Team Leader",
           condition,
-          damageStatus: condition === "DAMAGED" || condition === "CRITICAL_DAMAGE" ? "CRITICAL_DAMAGE" : "NO_DAMAGE",
+          damageStatus:
+            condition === "DAMAGED" || condition === "CRITICAL_DAMAGE"
+              ? "CRITICAL_DAMAGE"
+              : "NO_DAMAGE",
           missingAccessories: [],
-          inspectionResult: condition === "DAMAGED" ? "QUARANTINED_FOR_REPAIR" : "ACCEPTED_BACK_TO_STOCK",
+          inspectionResult:
+            condition === "DAMAGED"
+              ? "QUARANTINED_FOR_REPAIR"
+              : "ACCEPTED_BACK_TO_STOCK",
           inspectorName: currentUser.name,
           inspectorRole: currentUser.role,
           destinationStoreOrWarehouse: toLocation,
-          notes
+          notes,
         },
         currentUser
       );
@@ -156,9 +253,7 @@ export const PanelMovementModal: React.FC<Props> = ({
         setError(res.error || "Failed to return panel");
         return;
       }
-    } 
-    // If Issue
-    else if (action === "ISSUE") {
+    } else if (action === "ISSUE") {
       const res = PanelTraceabilityService.issuePanel(
         {
           issueId: `ISS-${Date.now()}`,
@@ -170,17 +265,17 @@ export const PanelMovementModal: React.FC<Props> = ({
           requesterRole: "Team Leader",
           project,
           projectId: project,
-          site: "Bole Heights Phase 1 Site",
-          siteId: "SITE-01",
-          building,
-          floor,
-          zone,
+          site: activeSiteName || "Bole Heights Phase 1 Site",
+          siteId: activeSiteId || "SITE-01",
+          building: building.trim() || "Tower A",
+          floor: floor.trim() || "Ground",
+          zone: zone.trim(),
           issueDateTime: new Date().toISOString(),
           expectedReturnDate,
           condition,
           issuedBy: currentUser.name,
           issuedByRole: currentUser.role,
-          notes
+          notes,
         },
         currentUser
       );
@@ -189,9 +284,7 @@ export const PanelMovementModal: React.FC<Props> = ({
         setError(res.error || "Failed to issue panel");
         return;
       }
-    } 
-    // If Repair Complete
-    else if (action === "REPAIR_COMPLETE") {
+    } else if (action === "REPAIR_COMPLETE") {
       const res = PanelTraceabilityService.completeRepair({
         panelId: panel.panelId,
         repairCostEtb: Math.max(0, Number(repairCostEtb) || 0),
@@ -201,29 +294,29 @@ export const PanelMovementModal: React.FC<Props> = ({
         newCondition: condition,
         reason,
         notes,
-        user: currentUser
+        user: currentUser,
       });
 
       if (!res.success) {
         setError(res.error || "Failed to complete repair");
         return;
       }
-    }
-    // General movement
-    else {
+    } else {
       const res = PanelTraceabilityService.recordMovement({
         panelId: panel.panelId,
         action,
         toLocation,
         newStatus: targetStatus,
         newCondition: condition,
+        siteId: activeSiteId,
+        siteName: activeSiteName,
         projectId: project,
-        buildingId: building,
-        floorId: floor,
-        zoneId: zone,
+        buildingId: building.trim() || undefined,
+        floorId: floor.trim() || undefined,
+        zoneId: zone.trim() || undefined,
         reason,
         notes,
-        user: currentUser
+        user: currentUser,
       });
 
       if (!res.success) {
@@ -235,9 +328,16 @@ export const PanelMovementModal: React.FC<Props> = ({
     onSuccess();
   };
 
+  const showHierarchy =
+    action === "ISSUE" ||
+    action === "INSTALL" ||
+    action === "DISASSEMBLE" ||
+    action === "TRANSFER";
+  const requireBuildingFloor = action === "INSTALL" || action === "DISASSEMBLE";
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+      <div className="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
           <div>
@@ -247,7 +347,8 @@ export const PanelMovementModal: React.FC<Props> = ({
               <span className="text-slate-400 font-normal">({panel.panelCode})</span>
             </h3>
             <p className="text-[11px] text-slate-400">
-              Current: <strong className="text-slate-200">{panel.currentLocation}</strong>
+              {t("Current:", "ወቅታዊ:")}{" "}
+              <strong className="text-slate-200">{panel.currentLocation}</strong>
             </p>
           </div>
           <button
@@ -259,7 +360,7 @@ export const PanelMovementModal: React.FC<Props> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs overflow-y-auto">
           {error && (
             <div className="p-3 bg-red-950/70 border border-red-800 text-red-300 rounded-lg flex items-start space-x-2">
               <AlertTriangle size={15} className="shrink-0 mt-0.5 text-red-400" />
@@ -267,15 +368,39 @@ export const PanelMovementModal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Location Hierarchy Selectors for Issue / Install */}
-          {(action === "ISSUE" || action === "INSTALL" || action === "TRANSFER") && (
+          {/* Location Hierarchy Selectors for Issue / Install / Disassemble / Transfer */}
+          {showHierarchy && (
             <div className="bg-slate-950/60 border border-slate-800 p-3.5 rounded-xl space-y-3">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                {isAmharic ? "የመዳረሻ ቦታ ተዋረድ (Destination Hierarchy)" : "Destination Location Hierarchy"}
+                {t("Destination Location Hierarchy", "የመዳረሻ ቦታ ተዋረድ")}
               </span>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="text-[10px] text-slate-400 block mb-1">Project</label>
+                  <label className="text-[10px] text-slate-400 block mb-1">
+                    {t("Site", "ሳይት")}
+                  </label>
+                  <select
+                    value={siteId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSiteId(nextId);
+                      const found = sites.find((s) => s.id === nextId);
+                      if (found) setProject(found.id);
+                    }}
+                    className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white"
+                  >
+                    <option value="">{t("Select site", "ሳይት ይምረጡ")}</option>
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.projectName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">
+                    {t("Project", "ፕሮጀክት")}
+                  </label>
                   <select
                     value={project}
                     onChange={(e) => setProject(e.target.value)}
@@ -285,46 +410,82 @@ export const PanelMovementModal: React.FC<Props> = ({
                     <option value="PRJ-002">CMC Central Business District</option>
                     <option value="PRJ-003">Kazanchis Finance Tower</option>
                     <option value="PRJ-004">Sarbet Mixed-Use Complex</option>
+                    {sites.map((s) => (
+                      <option key={`prj-${s.id}`} value={s.id}>
+                        {s.projectName}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
-                  <label className="text-[10px] text-slate-400 block mb-1">Building</label>
+                  <label className="text-[10px] text-slate-400 block mb-1">
+                    {t("Building", "ህንፃ")}
+                    {requireBuildingFloor ? " *" : ""}
+                  </label>
                   <input
                     type="text"
+                    list="panel-movement-building-options"
                     value={building}
-                    onChange={(e) => setBuilding(e.target.value)}
+                    onChange={(e) => {
+                      setBuilding(e.target.value);
+                      if (error) setError("");
+                    }}
+                    placeholder={t("e.g. Tower A", "ለምሳሌ ህንፃ A")}
                     className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white"
                   />
+                  <datalist id="panel-movement-building-options">
+                    {buildingSuggestions.map((b) => (
+                      <option key={b} value={b} />
+                    ))}
+                  </datalist>
                 </div>
                 <div>
-                  <label className="text-[10px] text-slate-400 block mb-1">Floor</label>
-                  <input
-                    type="text"
+                  <label className="text-[10px] text-slate-400 block mb-1">
+                    {t("Floor", "ወለል")}
+                    {requireBuildingFloor ? " *" : ""}
+                  </label>
+                  <select
                     value={floor}
-                    onChange={(e) => setFloor(e.target.value)}
-                    placeholder="e.g. Floor 12"
+                    onChange={(e) => {
+                      setFloor(e.target.value);
+                      if (error) setError("");
+                    }}
                     className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white"
-                  />
+                  >
+                    <option value="">{t("Select floor", "ወለል ይምረጡ")}</option>
+                    {floorOptions.map((fl) => (
+                      <option key={fl} value={fl}>
+                        {fl}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <div>
-                  <label className="text-[10px] text-slate-400 block mb-1">Zone</label>
-                  <input
-                    type="text"
+                <div className="col-span-2">
+                  <label className="text-[10px] text-slate-400 block mb-1">
+                    {t("Zone (Optional)", "ዞን (አማራጭ)")}
+                  </label>
+                  <select
                     value={zone}
                     onChange={(e) => setZone(e.target.value)}
-                    placeholder="e.g. Zone 02 Core Walls"
                     className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-white"
-                  />
+                  >
+                    <option value="">{t("No zone / Whole floor", "ዞን የለም / ሙሉ ወለል")}</option>
+                    {zoneOptions.map((z) => (
+                      <option key={z} value={z}>
+                        {z}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Condition Inspection (Required on Return / Damage) */}
+          {/* Condition Inspection */}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-[10px] text-slate-400 block mb-1">
-                {isAmharic ? "አካላዊ ይዞታ (Condition)" : "Physical Condition"}
+                {t("Physical Condition", "አካላዊ ይዞታ (Condition)")}
               </label>
               <select
                 value={condition}
@@ -344,7 +505,7 @@ export const PanelMovementModal: React.FC<Props> = ({
 
             <div>
               <label className="text-[10px] text-slate-400 block mb-1">
-                {isAmharic ? "ኢላማ ሁኔታ (Target Status)" : "Target Status"}
+                {t("Target Status", "ኢላማ ሁኔታ (Target Status)")}
               </label>
               <input
                 type="text"
@@ -355,28 +516,30 @@ export const PanelMovementModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Repair Cost input if completing repair */}
           {action === "REPAIR_COMPLETE" && (
             <div className="bg-emerald-950/20 border border-emerald-900/60 p-3 rounded-xl space-y-2">
               <label className="text-[10px] text-emerald-300 block font-bold">
-                {isAmharic ? "የጥገና ወጪ (ብር)" : "Repair Cost (ETB)"}
+                {t("Repair Cost (ETB)", "የጥገና ወጪ (ብር)")}
               </label>
               <input
                 type="number"
                 min={0}
                 value={repairCostEtb}
-                onChange={(e) => setRepairCostEtb(Math.max(0, Number(e.target.value) || 0))}
+                onChange={(e) =>
+                  setRepairCostEtb(Math.max(0, Number(e.target.value) || 0))
+                }
                 className="w-full bg-slate-950 border border-emerald-800 rounded px-2.5 py-1.5 text-white font-mono"
               />
             </div>
           )}
 
-          {/* Damage Specifics if reporting damage */}
           {action === "DAMAGE_REPORT" && (
             <div className="bg-rose-950/20 border border-rose-900/60 p-3 rounded-xl space-y-2.5">
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="text-[10px] text-rose-300 block mb-1">Damage Classification</label>
+                  <label className="text-[10px] text-rose-300 block mb-1">
+                    {t("Damage Classification", "የጉዳት ዓይነት")}
+                  </label>
                   <select
                     value={damageType}
                     onChange={(e) => setDamageType(e.target.value)}
@@ -391,7 +554,9 @@ export const PanelMovementModal: React.FC<Props> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="text-[10px] text-rose-300 block mb-1">Severity</label>
+                  <label className="text-[10px] text-rose-300 block mb-1">
+                    {t("Severity", "የጉዳት መጠን")}
+                  </label>
                   <select
                     value={damageSeverity}
                     onChange={(e) => setDamageSeverity(e.target.value as any)}
@@ -407,15 +572,21 @@ export const PanelMovementModal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Movement Reason (Mandatory for audit trail) */}
+          {/* Movement Reason */}
           <div>
             <label className="text-[10px] text-slate-400 block mb-1 font-bold">
-              {isAmharic ? "የእንቅስቃሴ ምክንያት (Movement Reason) *" : "Movement Reason / Official Directive *"}
+              {t(
+                "Movement Reason / Official Directive *",
+                "የእንቅስቃሴ ምክንያት (Movement Reason) *"
+              )}
             </label>
             <input
               type="text"
               required
-              placeholder={isAmharic ? "ምክንያቱን በግልጽ ያስገቡ..." : "e.g. Formwork erection for 12th floor core shear wall"}
+              placeholder={t(
+                "e.g. Formwork erection for 12th floor core shear wall",
+                "ምክንያቱን በግልጽ ያስገቡ..."
+              )}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-red-500"
@@ -424,11 +595,14 @@ export const PanelMovementModal: React.FC<Props> = ({
 
           <div>
             <label className="text-[10px] text-slate-400 block mb-1">
-              {isAmharic ? "ተጨማሪ ማስታወሻ (Notes)" : "Additional Notes"}
+              {t("Additional Notes", "ተጨማሪ ማስታወሻ (Notes)")}
             </label>
             <input
               type="text"
-              placeholder="e.g. Verified with optical plumb line"
+              placeholder={t(
+                "e.g. Verified with optical plumb line",
+                "ተጨማሪ ማስታወሻ..."
+              )}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-1.5 text-white placeholder-slate-500"
@@ -442,14 +616,14 @@ export const PanelMovementModal: React.FC<Props> = ({
               onClick={onClose}
               className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold cursor-pointer"
             >
-              {isAmharic ? "ሰርዝ" : "Cancel"}
+              {t("Cancel", "ሰርዝ")}
             </button>
             <button
               type="submit"
               className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold transition-all shadow-md shadow-red-950/40 cursor-pointer flex items-center space-x-1.5"
             >
               <CheckCircle size={14} />
-              <span>{isAmharic ? "እንቅስቃሴውን መዝግብ" : "Commit Movement"}</span>
+              <span>{t("Commit Movement", "እንቅስቃሴውን መዝግብ")}</span>
             </button>
           </div>
         </form>
