@@ -1105,12 +1105,13 @@ export async function resolveUnmappedBiometricEventRecord(params: {
     throw new Error("Unauthorized: Only HR staff or Super Admin can resolve unmapped biometric events.");
   }
 
+  const rawDeviceId = String(params.unmappedEvent.deviceId || "");
   const res = await processBiometricDeviceAttendanceEvent({
-    deviceId: params.unmappedEvent.deviceId.startsWith("SN:")
+    deviceId: rawDeviceId.startsWith("SN:")
       ? undefined
-      : params.unmappedEvent.deviceId,
-    deviceSerialNumber: params.unmappedEvent.deviceId.startsWith("SN:")
-      ? params.unmappedEvent.deviceId.slice(3)
+      : rawDeviceId,
+    deviceSerialNumber: rawDeviceId.startsWith("SN:")
+      ? rawDeviceId.slice(3)
       : params.unmappedEvent.rawEventMeta?.deviceSerialNumber,
     biometricUserId: params.unmappedEvent.biometricUserId,
     eventTime: params.unmappedEvent.eventTime,

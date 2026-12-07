@@ -5289,7 +5289,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                 e.preventDefault();
                 const newWh = {
                   name: newWhName,
-                  code: newWhCode || `WH-${newWhName.substring(0,3).toUpperCase()}-${Math.floor(10 + Math.random() * 90)}`,
+                  code: newWhCode || `WH-${String(newWhName || "WH").substring(0,3).toUpperCase()}-${Math.floor(10 + Math.random() * 90)}`,
                   location: newWhLoc,
                   gps: newWhGps,
                   manager: newWhManager,

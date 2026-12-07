@@ -184,7 +184,7 @@ export function SecuritySettingsHub({
   );
   const [employeeId] = useState(
     currentUserProfile?.employeeId ||
-      (isSuperAdminRole ? "DCERP-SA-001" : `DCERP-${currentUserRole.slice(0, 2).toUpperCase()}-104`)
+      (isSuperAdminRole ? "DCERP-SA-001" : `DCERP-${String(currentUserRole || "US").slice(0, 2).toUpperCase()}-104`)
   );
   const [jobPosition, setJobPosition] = useState<string>(currentUserRole);
   const [department, setDepartment] = useState(
@@ -662,7 +662,7 @@ export function SecuritySettingsHub({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-sm shrink-0">
-                  {profileName.slice(0, 2).toUpperCase()}
+                  {String(profileName || "US").slice(0, 2).toUpperCase()}
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-900">

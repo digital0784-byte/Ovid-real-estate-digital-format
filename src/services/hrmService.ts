@@ -376,43 +376,43 @@ export function resolveWorkerSchedule(
     active.find(
       (s) =>
         matchesLocation(s) &&
-        s.project.toLowerCase() === proj &&
-        s.department.toLowerCase() === dept
+        safeString(s.project).toLowerCase() === proj &&
+        safeString(s.department).toLowerCase() === dept
     ) ||
     // 3) Specific Department + Work Location Type (e.g. Head Office HR vs Construction Site HR)
     active.find(
       (s) =>
         s.workLocationType === wLoc &&
-        s.project.toLowerCase() === "all" &&
-        s.department.toLowerCase() === dept
+        safeString(s.project).toLowerCase() === "all" &&
+        safeString(s.department).toLowerCase() === dept
     ) ||
     // 4) Specific Project + ALL Departments
     active.find(
       (s) =>
         matchesLocation(s) &&
-        s.project.toLowerCase() === proj &&
-        s.department.toLowerCase() === "all"
+        safeString(s.project).toLowerCase() === proj &&
+        safeString(s.department).toLowerCase() === "all"
     ) ||
     // 5) Work Location Type (Head Office or Construction Site) + ALL Projects + ALL Departments
     active.find(
       (s) =>
         s.workLocationType === wLoc &&
-        s.project.toLowerCase() === "all" &&
-        s.department.toLowerCase() === "all"
+        safeString(s.project).toLowerCase() === "all" &&
+        safeString(s.department).toLowerCase() === "all"
     ) ||
     // 6) Specific Department + ALL Projects
     active.find(
       (s) =>
         matchesLocation(s) &&
-        s.project.toLowerCase() === "all" &&
-        s.department.toLowerCase() === dept
+        safeString(s.project).toLowerCase() === "all" &&
+        safeString(s.department).toLowerCase() === dept
     ) ||
     // 7) Company Default
     active.find(
       (s) =>
         matchesLocation(s) &&
-        s.project.toLowerCase() === "all" &&
-        s.department.toLowerCase() === "all"
+        safeString(s.project).toLowerCase() === "all" &&
+        safeString(s.department).toLowerCase() === "all"
     ) ||
     active[0]
   );
@@ -456,7 +456,7 @@ export function computeScheduleAttendanceMetrics(params: {
     timeZone: "UTC",
   });
   const isRestDay = Boolean(
-    params.schedule?.restDays?.some((d) => d.toLowerCase() === weekdayName.toLowerCase())
+    params.schedule?.restDays?.some((d) => safeString(d).toLowerCase() === weekdayName.toLowerCase())
   );
 
   const hasApprovedLeave = Boolean(
@@ -866,7 +866,7 @@ function buildRecruitmentTaskNarrative(
 ): { description: string; notes: string } {
   const historyLines = (req.approvalHistory || []).map(
     (h, idx) =>
-      `${idx + 1}. [${h.stage}] ${h.decision} by ${h.actorName} (${h.actorRole}) @ ${h.timestamp.slice(0, 10)}${
+      `${idx + 1}. [${h?.stage || ""}] ${h?.decision || ""} by ${h?.actorName || ""} (${h?.actorRole || ""}) @ ${safeString(h?.timestamp).slice(0, 10)}${
         h.notes ? ` — "${h.notes}"` : ""
       }`
   );
@@ -1081,8 +1081,8 @@ export async function submitRecruitmentRequestWithManpowerCheck(params: {
 
   const matchingRow = summaryRows.find(
     (r) =>
-      r.project.toLowerCase() === params.project.toLowerCase() &&
-      r.jobPosition.toLowerCase() === params.jobPosition.toLowerCase()
+      safeString(r.project).toLowerCase() === safeString(params.project).toLowerCase() &&
+      safeString(r.jobPosition).toLowerCase() === safeString(params.jobPosition).toLowerCase()
   );
 
   const approvedSnap = matchingRow?.approvedManpower || 0;
@@ -1787,8 +1787,8 @@ export async function resubmitReturnedRecruitmentRequest(params: {
   });
   const matchingRow = summaryRows.find(
     (r) =>
-      r.project.toLowerCase() === nextProject.toLowerCase() &&
-      r.jobPosition.toLowerCase() === nextPosition.toLowerCase()
+      safeString(r.project).toLowerCase() === safeString(nextProject).toLowerCase() &&
+      safeString(r.jobPosition).toLowerCase() === safeString(nextPosition).toLowerCase()
   );
   const approvedSnap = matchingRow?.approvedManpower || 0;
   const hiredSnap = matchingRow?.actualHired || 0;
@@ -2522,8 +2522,8 @@ export async function registerApprovedEmployeeFromRecruitment(params: {
   });
   const matched = summaryRows.find(
     (r) =>
-      r.project.toLowerCase() === params.recruitmentRequest.project.toLowerCase() &&
-      r.jobPosition.toLowerCase() === params.recruitmentRequest.jobPosition.toLowerCase()
+      safeString(r.project).toLowerCase() === safeString(params.recruitmentRequest.project).toLowerCase() &&
+      safeString(r.jobPosition).toLowerCase() === safeString(params.recruitmentRequest.jobPosition).toLowerCase()
   );
   const exceededManpowerAlert = Boolean(matched && matched.excessCount > 0);
   if (exceededManpowerAlert && matched) {
@@ -2600,8 +2600,8 @@ export async function completeApprovedEmployeeOnboarding(params: {
   });
   const matched = summaryRows.find(
     (r) =>
-      r.project.toLowerCase() === req.project.toLowerCase() &&
-      r.jobPosition.toLowerCase() === req.jobPosition.toLowerCase()
+      safeString(r.project).toLowerCase() === safeString(req.project).toLowerCase() &&
+      safeString(r.jobPosition).toLowerCase() === safeString(req.jobPosition).toLowerCase()
   );
   const exceededManpowerAlert = Boolean(matched && matched.excessCount > 0);
   if (exceededManpowerAlert && matched) {
@@ -2641,7 +2641,7 @@ export function validateNoDuplicateSalaryPayment(params: {
       run.workflowStage === "Pending Operation Manager" ||
       run.workflowStage === "Pending Finance Manager"
     ) {
-      run.items.forEach((item) => {
+      (run.items || []).forEach((item) => {
         paidOrApprovedKeys.add(item.uniquePayKey || `${run.payPeriod}::${item.workerId}`);
       });
     }
@@ -2747,10 +2747,10 @@ export function buildHrmPayrollRunDraft(params: {
         (Number(w.medicalAllowance) || structure?.medicalAllowance || 0)
     );
 
-    const periodAtt = params.attendance.filter(
+    const periodAtt = (params.attendance || []).filter(
       (a) =>
         (a.workerId === w.id || a.workerId === empCode) &&
-        (!a.date || a.date.startsWith(params.payPeriod))
+        (!a.date || safeString(a.date).startsWith(params.payPeriod))
     );
     const approvedAtt = periodAtt.filter(isAttendanceRecordFinalApproved);
     const unapprovedAttCount = periodAtt.length - approvedAtt.length;
@@ -2782,11 +2782,11 @@ export function buildHrmPayrollRunDraft(params: {
         ? round2(approvedAtt.reduce((s, a) => s + (Number(a.workingHours) || 0), 0))
         : round2(daysWorked * 8);
 
-    const approvedOtRecordsForPeriod = params.overtimeRequests.filter(
+    const approvedOtRecordsForPeriod = (params.overtimeRequests || []).filter(
       (ot) =>
         (ot.workerId === w.id || ot.employeeId === empCode) &&
         ot.status === "Approved" &&
-        ot.workDate.startsWith(params.payPeriod)
+        safeString(ot.workDate).startsWith(params.payPeriod)
     );
     const approvedOtDates = new Set(approvedOtRecordsForPeriod.map((ot) => ot.workDate));
     const approvedOtHrsFromRequests = round2(
@@ -3088,15 +3088,16 @@ export async function disburseApprovedHrmPayrollRun(params: {
   }
 
   const nowIso = new Date().toISOString();
-  const dt = params.paymentDate.slice(0, 10);
-  const payRef = params.paymentReferenceNo.trim() || `PAY-${params.run.runNo}`;
+  const dt = safeString(params.paymentDate, nowIso).slice(0, 10);
+  const payRef = safeString(params.paymentReferenceNo).trim() || `PAY-${params.run.runNo}`;
 
   // Group project labor allocation -> Expense & ActualCostEntry per project
   const byProject = new Map<string, HrmPayrollLineItem[]>();
-  params.run.items.forEach((item) => {
-    const arr = byProject.get(item.project) || [];
+  (params.run.items || []).forEach((item) => {
+    const projKey = item.project || "Unassigned";
+    const arr = byProject.get(projKey) || [];
     arr.push(item);
-    byProject.set(item.project, arr);
+    byProject.set(projKey, arr);
   });
 
   const expenseRecords: Expense[] = [];
@@ -3110,7 +3111,7 @@ export async function disburseApprovedHrmPayrollRun(params: {
     const netSum = round2(projItems.reduce((s, i) => s + i.netPay, 0));
     const totalLaborCost = round2(grossSum + empPenSum);
 
-    const expId = `EXP-HRM-${params.run.id}-${project.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)}`;
+    const expId = `EXP-HRM-${params.run.id}-${safeString(project).replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)}`;
     expenseRecords.push({
       id: expId,
       payableId: expId,
@@ -3142,7 +3143,7 @@ export async function disburseApprovedHrmPayrollRun(params: {
     });
 
     actualCostRecords.push({
-      id: `COST-HRM-${params.run.id}-${project.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)}`,
+      id: `COST-HRM-${params.run.id}-${safeString(project).replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)}`,
       costTransactionId: payRef,
       projectName: project,
       budgetCategory: "Labor Costs",
@@ -3243,7 +3244,7 @@ export async function disburseApprovedHrmPayrollRun(params: {
 
   const journalEntry: JournalEntryRecord = {
     id: `JE-HRM-${params.run.id}`,
-    journalNo: `JV-PAY-${params.run.payPeriod}-${params.run.id.slice(-4)}`,
+    journalNo: `JV-PAY-${params.run.payPeriod}-${safeString(params.run.id).slice(-4)}`,
     entryDate: dt,
     fiscalYear: dt.slice(0, 4),
     periodMonth: dt.slice(0, 7),
@@ -3273,7 +3274,7 @@ export async function disburseApprovedHrmPayrollRun(params: {
   const bankTx: BankTransactionRecord | undefined = params.account
     ? {
         id: `BTX-HRM-${params.run.id}`,
-        transactionNo: `BNK-PAY-${params.run.id.slice(-5)}`,
+        transactionNo: `BNK-PAY-${safeString(params.run.id).slice(-5)}`,
         transactionDate: dt,
         valueDate: dt,
         transactionType: "Salary Payments",
@@ -3458,8 +3459,8 @@ export function computeHrmDashboardState(params: {
 
   const attendanceSummaryRows: HrmAttendanceSummaryRow[] = params.workers.map((w) => {
     const empCode = safeString((w as any).employeeId, w.id);
-    const logs = params.attendance.filter(
-      (a) => (a.workerId === w.id || a.workerId === empCode) && (!a.date || a.date.startsWith(monthPrefix))
+    const logs = (params.attendance || []).filter(
+      (a) => (a.workerId === w.id || a.workerId === empCode) && (!a.date || safeString(a.date).startsWith(monthPrefix))
     );
     const presentDays = logs.filter((a) => a.status === "Present" || a.status === "Late").length;
     const lateDays = logs.filter((a) => a.status === "Late").length;
@@ -3497,7 +3498,7 @@ export function computeHrmDashboardState(params: {
   params.payrollRuns
     .filter((r) => r.workflowStage === "Paid" || r.workflowStage === "Approved for Payment")
     .forEach((run) => {
-      run.items.forEach((item) => {
+      (run.items || []).forEach((item) => {
         const cur = projLaborMap.get(item.project) || {
           project: item.project,
           employeeCount: 0,
@@ -3541,9 +3542,9 @@ export function computeHrmDashboardState(params: {
     pendingRecruitmentApprovals: params.recruitmentRequests.filter(
       (r) => r.status === "Pending" && r.workflowStage !== "Returned for Correction"
     ).length,
-    pendingLeaveApprovals: params.leaveRequests.filter((l) => l.status.startsWith("Pending")).length,
-    pendingOvertimeApprovals: params.overtimeRequests.filter((o) => o.status.startsWith("Pending")).length,
-    pendingPayrollApprovals: params.payrollRuns.filter((r) => r.workflowStage.startsWith("Pending")).length,
+    pendingLeaveApprovals: (params.leaveRequests || []).filter((l) => safeString(l?.status).startsWith("Pending")).length,
+    pendingOvertimeApprovals: (params.overtimeRequests || []).filter((o) => safeString(o?.status).startsWith("Pending")).length,
+    pendingPayrollApprovals: (params.payrollRuns || []).filter((r) => safeString(r?.workflowStage).startsWith("Pending")).length,
     activeLoansBalance: round2(
       params.loans
         .filter((l) => l.status === "Approved" || l.status === "Active Recovery")
@@ -3731,7 +3732,7 @@ export function exportHrmReport(params: {
   }
   const ws = XLSX.utils.json_to_sheet(params.rows.length ? params.rows : [{ Info: "No records found" }]);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, params.reportName.slice(0, 31));
+  XLSX.utils.book_append_sheet(wb, ws, safeString(params.reportName, "HRM_Report").slice(0, 31));
   XLSX.writeFile(wb, `OVID_HRM_${params.reportName}_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
@@ -3816,7 +3817,7 @@ export function downloadHrmPayslipPdf(params: {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  const safeEmp = params.item.employeeId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const safeEmp = safeString(params.item.employeeId || params.item.workerId, "EMP").replace(/[^a-zA-Z0-9_-]/g, "_");
   link.download = `OVID_Payslip_${safeEmp}_${params.run.payPeriod}.pdf`;
   document.body.appendChild(link);
   link.click();

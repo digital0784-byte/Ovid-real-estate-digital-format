@@ -3083,7 +3083,7 @@ export const FingerprintAttendanceBoard: React.FC<FingerprintAttendanceBoardProp
                       <span className="text-slate-400 font-mono text-[9px]">{log.method} • {log.status}</span>
                     </div>
                     <span className="font-mono text-[9px] bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-600">
-                      {log.hash.slice(0, 12)}...
+                      {String(log?.hash || "").slice(0, 12)}...
                     </span>
                   </div>
                 ))}
@@ -3255,7 +3255,7 @@ export const FingerprintAttendanceBoard: React.FC<FingerprintAttendanceBoardProp
                   <tr key={record.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3 px-3 font-bold text-slate-900 flex items-center space-x-2">
                       <div className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-700 font-mono text-[10px] font-bold shrink-0">
-                        {record.workerName.charAt(0)}
+                        {String(record?.workerName || "?").charAt(0)}
                       </div>
                       <div>
                         <span>{record.workerName}</span>

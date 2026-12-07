@@ -516,10 +516,10 @@ export const GeneralLedgerCoaModule: React.FC<GeneralLedgerCoaModuleProps> = ({
     try {
       const periodKey =
         newPeriodForm.periodType === "Monthly"
-          ? newPeriodForm.startDate.slice(0, 7)
+          ? String(newPeriodForm.startDate || "").slice(0, 7)
           : newPeriodForm.periodType === "Annual"
           ? `FY${newPeriodForm.financialYear}`
-          : `${newPeriodForm.financialYear}-${newPeriodForm.startDate.slice(5, 7)}`;
+          : `${newPeriodForm.financialYear}-${String(newPeriodForm.startDate || "").slice(5, 7)}`;
       await prepareAndCloseFinancialPeriod({
         state: statementsState,
         periodType: newPeriodForm.periodType,

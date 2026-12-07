@@ -1044,8 +1044,8 @@ export const CustomInputGovernanceHub: React.FC<CustomInputGovernanceHubProps> =
                     auditLogs.map(log => (
                       <tr key={log.id} className="hover:bg-slate-900/60 transition font-mono text-[11px]">
                         <td className="p-3 text-slate-400 whitespace-nowrap">
-                          <div>{log.date || log.timestamp.slice(0, 10)}</div>
-                          <div className="text-[9px] text-slate-500">{log.time || log.timestamp.slice(11)}</div>
+                          <div>{log.date || String(log.timestamp || "").slice(0, 10)}</div>
+                          <div className="text-[9px] text-slate-500">{log.time || String(log.timestamp || "").slice(11)}</div>
                         </td>
                         <td className="p-3 text-slate-200">
                           <div className="font-bold text-amber-300">{log.requestedBy || log.userName}</div>

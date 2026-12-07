@@ -2251,7 +2251,7 @@ export const TransactionLedgers: React.FC<TransactionLedgersProps> = ({
                         {h.notes ? ` — ${h.notes}` : ""}
                       </span>
                       <span className="font-mono text-[10px] text-slate-500 shrink-0">
-                        {h.timestamp.slice(0, 16).replace("T", " ")}
+                        {String(h?.timestamp || "").slice(0, 16).replace("T", " ")}
                       </span>
                     </div>
                   ))}

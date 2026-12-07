@@ -1084,9 +1084,9 @@ export const WarehouseRegistrationModal: React.FC<WarehouseRegistrationModalProp
                           <td className="py-2.5 px-3 font-mono text-slate-300">
                             <div className="flex items-center gap-1">
                               <span className="font-bold text-amber-300">
-                                {panel.serialRangeFormatted || panel.individualSerialNumbers.slice(0, 2).join(", ")}
+                                {panel.serialRangeFormatted || (Array.isArray(panel.individualSerialNumbers) ? panel.individualSerialNumbers : []).slice(0, 2).join(", ")}
                               </span>
-                              {panel.individualSerialNumbers.length > 2 && panel.serialMode === "Individual" && (
+                              {Array.isArray(panel.individualSerialNumbers) && panel.individualSerialNumbers.length > 2 && panel.serialMode === "Individual" && (
                                 <span className="text-[10px] text-slate-500">
                                   (+{panel.individualSerialNumbers.length - 2})
                                 </span>

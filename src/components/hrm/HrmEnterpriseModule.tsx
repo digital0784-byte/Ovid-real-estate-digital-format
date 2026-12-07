@@ -332,7 +332,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
 
   const activeTaxConfig = useMemo<EthiopianTaxPensionConfig>(() => {
     if (taxPensionConfigs.length > 0) {
-      return [...taxPensionConfigs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      return [...taxPensionConfigs].sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))[0];
     }
     return DEFAULT_ETHIOPIAN_TAX_PENSION_CONFIG;
   }, [taxPensionConfigs]);
@@ -470,10 +470,10 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
   });
 
   const liveRecManpowerPreview = useMemo(() => {
-    const row = dash.manpowerRows.find(
+    const row = (dash.manpowerRows || []).find(
       (r) =>
-        r.project.toLowerCase() === recForm.project.toLowerCase() &&
-        r.jobPosition.toLowerCase() === recForm.jobPosition.toLowerCase()
+        String(r.project || "").toLowerCase() === String(recForm.project || "").toLowerCase() &&
+        String(r.jobPosition || "").toLowerCase() === String(recForm.jobPosition || "").toLowerCase()
     );
     const approved = row?.approvedManpower || 0;
     const hired = row?.actualHired || 0;
@@ -961,8 +961,8 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
     const matchedStructure = salaryStructures.find(
       (s) =>
         s.isActive &&
-        (s.structureName.toLowerCase().includes(targetRec.jobPosition.toLowerCase()) ||
-          s.department.toLowerCase() === targetRec.department.toLowerCase())
+        (String(s.structureName || "").toLowerCase().includes(String(targetRec.jobPosition || "").toLowerCase()) ||
+          String(s.department || "").toLowerCase() === String(targetRec.department || "").toLowerCase())
     );
     setOnboardingFromRec(targetRec);
     setEmpForm({
@@ -1544,15 +1544,17 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
   };
 
   const filteredWorkers = useMemo(() => {
-    const q = empSearch.trim().toLowerCase();
-    return workers.filter((w) => {
+    const q = String(empSearch || "").trim().toLowerCase();
+    return (workers || []).filter((w) => {
+      if (!w) return false;
       if (empProjectFilter !== "ALL" && (w.assignedProject || w.currentSite) !== empProjectFilter) {
         return false;
       }
       if (!q) return true;
+      const workerName = String(w.name || (w as any).fullName || (w as any).workerName || "");
       return (
-        w.name.toLowerCase().includes(q) ||
-        String(w.employeeId || w.id).toLowerCase().includes(q) ||
+        workerName.toLowerCase().includes(q) ||
+        String(w.employeeId || w.id || "").toLowerCase().includes(q) ||
         String(w.position || w.trade || "").toLowerCase().includes(q) ||
         String(w.department || "").toLowerCase().includes(q)
       );
@@ -1747,11 +1749,11 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
     if (!token) {
       return showToast("error", "Enter or scan an Employee ID or QR token first.");
     }
-    const matched = workers.find(
+    const matched = (workers || []).find(
       (w) =>
-        w.id.toLowerCase() === token ||
-        String(w.employeeId || "").toLowerCase() === token ||
-        String(w.qrCode || "").toLowerCase() === token
+        String(w?.id || "").toLowerCase() === token ||
+        String(w?.employeeId || "").toLowerCase() === token ||
+        String(w?.qrCode || "").toLowerCase() === token
     );
     if (!matched) {
       return showToast("error", `No employee found matching QR/ID "${quickClock.qrOrEmpInput}".`);
@@ -2013,8 +2015,8 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
           : detectMissingPunchType(record) === "Missing Check-Out"
           ? "Missing Check-Out"
           : "Incorrect Attendance Record",
-      proposedCheckIn: (record.checkIn || "08:00").slice(0, 5),
-      proposedCheckOut: (record.checkOut || "17:00").slice(0, 5),
+      proposedCheckIn: String(record.checkIn || "08:00").slice(0, 5),
+      proposedCheckOut: String(record.checkOut || "17:00").slice(0, 5),
       proposedStatus: record.status === "Absent" ? "Present" : record.status,
       reason: "",
       supportingEvidenceUrl: "",
@@ -2287,7 +2289,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
       scopeType: schedForm.scopeType,
       workLocationType:
         schedForm.scopeType === "Project"
-          ? schedForm.project.toLowerCase().includes("head office")
+          ? String(schedForm.project || "").toLowerCase().includes("head office")
             ? "Head Office"
             : "Construction Site"
           : schedForm.workLocationType,
@@ -2486,7 +2488,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
     const nextPos = transferForm.toPosition.trim() || w.position || w.trade || "Staff";
     const fromLoc = inferWorkerWorkLocationType(w);
     const toLoc =
-      transferForm.toProject.toLowerCase().includes("head office")
+      String(transferForm.toProject || "").toLowerCase().includes("head office")
         ? "Head Office"
         : transferForm.toWorkLocationType;
     const rec: EmployeeTransferRecord = {
@@ -3302,7 +3304,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
               </h3>
               <div className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={dash.manpowerRows.slice(0, 10)}>
+                  <BarChart data={(dash.manpowerRows || []).slice(0, 10)}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                     <XAxis dataKey="jobPosition" stroke="#94a3b8" fontSize={11} />
                     <YAxis stroke="#94a3b8" fontSize={11} />
@@ -4337,7 +4339,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                             </div>
                           ) : (
                             <span className="text-[11px] text-slate-500">
-                              {exc.status === "Pending Director" ? "Awaiting Director" : exc.directorDecisionAt?.slice(0, 10) || "Decided"}
+                              {exc.status === "Pending Director" ? "Awaiting Director" : String(exc.directorDecisionAt || "").slice(0, 10) || "Decided"}
                             </span>
                           )}
                         </td>
@@ -4555,7 +4557,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
             </div>
             {perms.canRegisterApprovedEmployees && approvedRequestsWithOpenSlots.length > 0 && (
               <div className="flex flex-wrap gap-2">
-                {approvedRequestsWithOpenSlots.slice(0, 3).map((r) => (
+                {(approvedRequestsWithOpenSlots || []).slice(0, 3).map((r) => (
                   <button
                     key={r.id}
                     type="button"
@@ -4660,21 +4662,29 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                         {w.employeeId || w.id}
                       </td>
                       <td className="py-3 px-3">
-                        <div className="flex items-center gap-2.5">
-                          {w.photo ? (
-                            <img src={w.photo} alt={w.name} className="w-8 h-8 rounded-lg object-cover border border-slate-700" />
-                          ) : (
-                            <div className="w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center text-slate-400 font-bold">
-                              {w.name.slice(0, 2).toUpperCase()}
+                        {(() => {
+                          const displayName =
+                            String(
+                              w.name || (w as any).fullName || (w as any).workerName || w.employeeId || w.id || "Unnamed"
+                            ).trim() || "Unnamed";
+                          return (
+                            <div className="flex items-center gap-2.5">
+                              {w.photo ? (
+                                <img src={w.photo} alt={displayName} className="w-8 h-8 rounded-lg object-cover border border-slate-700" />
+                              ) : (
+                                <div className="w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center text-slate-400 font-bold">
+                                  {displayName.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div>
+                                <div className="font-bold text-white">{displayName}</div>
+                                <div className="text-[11px] text-slate-400">
+                                  {w.position || w.trade || "Staff"} · {w.experienceYears || 0} yrs exp · {w.qualifications || "Verified"}
+                                </div>
+                              </div>
                             </div>
-                          )}
-                          <div>
-                            <div className="font-bold text-white">{w.name}</div>
-                            <div className="text-[11px] text-slate-400">
-                              {w.position || w.trade} · {w.experienceYears || 0} yrs exp · {w.qualifications || "Verified"}
-                            </div>
-                          </div>
-                        </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-3">
                         <div className="text-slate-200 font-semibold">{w.assignedProject || w.currentSite || "Unassigned"}</div>
@@ -5695,8 +5705,8 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                             ? {
                                 workerId: chosen.workerId,
                                 date: chosen.date,
-                                proposedCheckIn: (chosen.checkIn || "08:00").slice(0, 5),
-                                proposedCheckOut: (chosen.checkOut || "17:00").slice(0, 5),
+                                proposedCheckIn: String(chosen.checkIn || "08:00").slice(0, 5),
+                                proposedCheckOut: String(chosen.checkOut || "17:00").slice(0, 5),
                               }
                             : {}),
                         }));
@@ -5704,7 +5714,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
                     >
                       <option value="">-- New Sync Failure / Missing Record --</option>
-                      {attendance.slice(0, 80).map((a) => (
+                      {(attendance || []).slice(0, 80).map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.date} · {a.workerName} ({a.checkIn || "MISSING"} - {a.checkOut || "MISSING"})
                         </option>
@@ -6003,7 +6013,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                   Immutable Attendance Approval & Correction Audit History ({attendanceAuditLogs.length}) — Africa/Addis_Ababa
                 </h4>
                 <div className="max-h-60 overflow-y-auto space-y-2">
-                  {attendanceAuditLogs.slice(0, 40).map((log) => (
+                  {(attendanceAuditLogs || []).slice(0, 40).map((log) => (
                     <div
                       key={log.id}
                       className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs flex flex-wrap items-center justify-between gap-2"
@@ -6072,7 +6082,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                             <div className="flex flex-wrap items-center gap-2">
                               <span
                                 className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                                  ex.category.startsWith("Missing")
+                                  String(ex.category || "").startsWith("Missing")
                                     ? "bg-rose-950 text-rose-300 border border-rose-500/40"
                                     : ex.category === "Overtime Candidate"
                                     ? "bg-purple-950 text-purple-300 border border-purple-500/40"
@@ -6451,7 +6461,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                                 : "bg-slate-900 text-slate-400 border border-slate-800"
                             }`}
                           >
-                            {day.slice(0, 3)}
+                            {String(day || "").slice(0, 3)}
                           </button>
                         );
                       })}
@@ -6654,7 +6664,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                         <td className="py-2.5 px-2 text-right font-mono">{lv.totalDays}</td>
                         <td className="py-2.5 px-2 text-blue-300 font-semibold">{lv.status}</td>
                         <td className="py-2.5 px-2 text-right space-x-1">
-                          {lv.status.startsWith("Pending") && (
+                          {String(lv.status || "").startsWith("Pending") && (
                             <>
                               <button
                                 onClick={() => handleAdvanceLeave(lv, "Approved")}
@@ -6760,7 +6770,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                         <td className="py-2.5 px-2 font-mono text-purple-300">{ot.multiplier}x ({ot.dayType})</td>
                         <td className="py-2.5 px-2 text-blue-300 font-semibold">{ot.status}</td>
                         <td className="py-2.5 px-2 text-right space-x-1">
-                          {ot.status.startsWith("Pending") && (
+                          {String(ot.status || "").startsWith("Pending") && (
                             <>
                               <button
                                 onClick={() => handleAdvanceOvertime(ot, "Approved")}
@@ -6828,7 +6838,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                     setTransferForm((p) => ({
                       ...p,
                       toProject: e.target.value,
-                      toWorkLocationType: e.target.value.toLowerCase().includes("head office")
+                      toWorkLocationType: String(e.target.value || "").toLowerCase().includes("head office")
                         ? "Head Office"
                         : "Construction Site",
                     }))
@@ -7008,7 +7018,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                           </tr>
                         </thead>
                         <tbody>
-                          {personalPayslips.slice(0, 20).map((ps) => (
+                          {(personalPayslips || []).slice(0, 20).map((ps) => (
                             <tr key={ps.id} className="border-b border-slate-900">
                               <td className="py-2 px-2 font-mono text-white">{ps.payPeriod}</td>
                               <td className="py-2 px-2 font-mono text-slate-300">{ps.runNo}</td>
@@ -7134,7 +7144,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                         {
                           attendance.filter(
                             (a) =>
-                              a.date?.startsWith(payPeriodInput) &&
+                              String(a?.date || "").startsWith(payPeriodInput) &&
                               a.finalApprovalStatus !== "Approved" &&
                               a.hrReviewStatus !== "Approved"
                           ).length
@@ -8265,7 +8275,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                       setEmpForm((p) => ({
                         ...p,
                         assignedProject: e.target.value,
-                        workLocationType: e.target.value.toLowerCase().includes("head office")
+                        workLocationType: String(e.target.value || "").toLowerCase().includes("head office")
                           ? "Head Office"
                           : p.workLocationType,
                       }))
@@ -8954,31 +8964,46 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
           <div className="bg-slate-950 border border-slate-800 rounded-2xl max-w-4xl w-full p-6 space-y-5 my-8">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-3">
-                {viewingBioProfileWorker.photo ? (
-                  <img
-                    src={viewingBioProfileWorker.photo}
-                    alt={viewingBioProfileWorker.name}
-                    className="w-11 h-11 rounded-xl object-cover border border-slate-700"
-                  />
-                ) : (
-                  <div className="w-11 h-11 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-300 font-bold">
-                    {viewingBioProfileWorker.name.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                <div>
-                  <h3 className="text-base font-extrabold text-white">
-                    Employee Profile &amp; Biometric Enrollment — {viewingBioProfileWorker.name}
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Employee ID:{" "}
-                    <strong className="font-mono text-emerald-400">
-                      {viewingBioProfileState.employeeId}
-                    </strong>{" "}
-                    · {viewingBioProfileWorker.department} ·{" "}
-                    {viewingBioProfileWorker.position || viewingBioProfileWorker.trade} ·{" "}
-                    {viewingBioProfileWorker.status}
-                  </p>
-                </div>
+                {(() => {
+                  const bioWorkerName =
+                    String(
+                      viewingBioProfileWorker.name ||
+                        (viewingBioProfileWorker as any).fullName ||
+                        (viewingBioProfileWorker as any).workerName ||
+                        viewingBioProfileWorker.employeeId ||
+                        viewingBioProfileWorker.id ||
+                        "Employee"
+                    ).trim() || "Employee";
+                  return (
+                    <>
+                      {viewingBioProfileWorker.photo ? (
+                        <img
+                          src={viewingBioProfileWorker.photo}
+                          alt={bioWorkerName}
+                          className="w-11 h-11 rounded-xl object-cover border border-slate-700"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-xl bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-purple-300 font-bold">
+                          {bioWorkerName.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div>
+                        <h3 className="text-base font-extrabold text-white">
+                          Employee Profile &amp; Biometric Enrollment — {bioWorkerName}
+                        </h3>
+                        <p className="text-xs text-slate-400">
+                          Employee ID:{" "}
+                          <strong className="font-mono text-emerald-400">
+                            {viewingBioProfileState.employeeId}
+                          </strong>{" "}
+                          · {viewingBioProfileWorker.department} ·{" "}
+                          {viewingBioProfileWorker.position || viewingBioProfileWorker.trade} ·{" "}
+                          {viewingBioProfileWorker.status}
+                        </p>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
               <button
                 type="button"
@@ -9344,7 +9369,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                       l.employeeId === viewingBioProfileState.employeeId ||
                       l.employeeId === viewingBioProfileWorker.id
                   )
-                  .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+                  .sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")))
                   .map((log) => (
                     <div
                       key={log.id}
@@ -9491,7 +9516,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
                           {h.actorName} ({h.actorRole}){h.notes ? ` — "${h.notes}"` : ""}
                         </div>
                       </div>
-                      <div className="font-mono text-[10px] text-slate-500">{h.timestamp.slice(0, 16).replace("T", " ")}</div>
+                      <div className="font-mono text-[10px] text-slate-500">{String(h?.timestamp || "").slice(0, 16).replace("T", " ")}</div>
                     </div>
                   ))}
                 </div>

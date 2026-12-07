@@ -1212,7 +1212,7 @@ export const ArApDetailWorkflowModal: React.FC<ArApDetailWorkflowModalProps> = (
                   </div>
                   <div className="text-[10px] font-mono text-slate-500 sm:text-right shrink-0">
                     <div>{entry.actorName} ({entry.actorRole})</div>
-                    <div>{entry.timestamp.slice(0, 16).replace("T", " ")}</div>
+                    <div>{String(entry?.timestamp || "").slice(0, 16).replace("T", " ")}</div>
                   </div>
                 </div>
               ))}

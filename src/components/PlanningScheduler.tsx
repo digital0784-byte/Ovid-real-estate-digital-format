@@ -1090,7 +1090,7 @@ export const PlanningScheduler: React.FC<PlanningSchedulerProps> = ({
                 <div className="border-t border-slate-100 pt-4 flex flex-col sm:flex-row justify-between gap-4 text-xs text-slate-600">
                   <div className="flex items-center space-x-2">
                     <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-700 font-bold">
-                      {selectedZone.assignedGangChiefName.charAt(0)}
+                      {String(selectedZone.assignedGangChiefName || "?").charAt(0)}
                     </div>
                     <div>
                       <span className="block font-medium text-slate-400">{isAmharic ? "ኃላፊነት የተሰጠው ጋንግ ቺፍ" : "Assigned Site Gang Chief"}</span>

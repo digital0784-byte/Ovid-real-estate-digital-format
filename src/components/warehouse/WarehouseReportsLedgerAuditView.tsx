@@ -294,7 +294,7 @@ export function WarehouseReportsLedgerAuditView({
               <tbody className="divide-y divide-slate-800">
                 {snapshot.stockLedger.map((le) => (
                   <tr key={le.id}>
-                    <td className="px-3 py-2 font-mono text-[11px] text-slate-400">{le.createdAt.slice(0, 16)}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-slate-400">{String(le.createdAt || "").slice(0, 16)}</td>
                     <td className="px-3 py-2 font-mono text-amber-400 font-semibold">{le.voucherType} {le.voucherNo}</td>
                     <td className="px-3 py-2 text-white">{le.locationName}</td>
                     <td className="px-3 py-2 text-slate-200">{le.itemName}</td>
@@ -336,7 +336,7 @@ export function WarehouseReportsLedgerAuditView({
             <tbody className="divide-y divide-slate-800">
               {snapshot.auditLogs.map((log) => (
                 <tr key={log.id} className="hover:bg-slate-800/40">
-                  <td className="px-3 py-2 font-mono text-[11px] text-slate-400 whitespace-nowrap">{log.timestamp.slice(0, 19)}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-slate-400 whitespace-nowrap">{String(log.timestamp || "").slice(0, 19)}</td>
                   <td className="px-3 py-2 font-mono text-amber-300 font-semibold">{log.module} / {log.action}</td>
                   <td className="px-3 py-2 font-mono text-cyan-300">{log.entityNumber || log.entityId}</td>
                   <td className="px-3 py-2 text-white">{log.actorName} ({log.actorRole})</td>
@@ -378,7 +378,7 @@ export function WarehouseReportsLedgerAuditView({
                 <div className="flex items-center gap-2">
                   <StatusBadge status={n.severity} isAmharic={isAmharic} />
                   <span className="text-xs font-bold text-white">{n.title}</span>
-                  <span className="text-[11px] font-mono text-slate-400">{n.createdAt.slice(0, 16)}</span>
+                  <span className="text-[11px] font-mono text-slate-400">{String(n.createdAt || "").slice(0, 16)}</span>
                 </div>
                 <p className="text-xs text-slate-300">{n.message}</p>
                 <div className="text-[11px] text-slate-500">

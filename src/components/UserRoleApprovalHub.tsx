@@ -181,7 +181,7 @@ export function UserRoleApprovalHub({
           const u = docSnap.data();
           if (u.status === "Pending" || u.role === "Pending") {
             const userId = docSnap.id;
-            const reqId = `RCR-FS-${userId.slice(0, 6)}`;
+            const reqId = `RCR-FS-${String(userId || "").slice(0, 6)}`;
             const alreadyByUser = Array.from(firestoreReqsMap.values()).some(
               (r) => r.userId === userId || (u.email && r.userEmail?.toLowerCase() === u.email.toLowerCase())
             );
@@ -201,7 +201,7 @@ export function UserRoleApprovalHub({
                 status: "Pending Approval",
                 requestedBy: u.displayName || u.name || u.email || "Self Registration",
                 requestedByRole: "Pending User",
-                requestedDate: u.createdAt ? u.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
+                requestedDate: u.createdAt ? String(u.createdAt).slice(0, 10) : new Date().toISOString().slice(0, 10),
                 requestedTime: "Registration",
                 deviceInfo: {
                   ip: "Web Registration",
@@ -631,7 +631,7 @@ export function UserRoleApprovalHub({
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
                     <div className="flex items-center space-x-3">
                       <div className="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 font-black text-sm">
-                        {req.userName.charAt(0)}
+                        {String(req.userName || "?").charAt(0)}
                       </div>
                       <div>
                         <div className="flex items-center space-x-2">

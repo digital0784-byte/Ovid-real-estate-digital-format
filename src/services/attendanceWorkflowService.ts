@@ -378,10 +378,10 @@ export function computeAttendanceWorkflowDashboard(params: {
     ) {
       return false;
     }
-    const proj = w.assignedProject || w.currentSite || "Head Office";
+    const proj = String(w.assignedProject || w.currentSite || "Head Office");
     if (
       filters.projectFilter !== "ALL" &&
-      proj.toLowerCase() !== filters.projectFilter.toLowerCase()
+      proj.toLowerCase() !== String(filters.projectFilter || "").toLowerCase()
     ) {
       return false;
     }
@@ -395,7 +395,7 @@ export function computeAttendanceWorkflowDashboard(params: {
     return true;
   };
 
-  const filteredWorkers = params.workers.filter(matchesWorkerFilters);
+  const filteredWorkers = (params.workers || []).filter(matchesWorkerFilters);
 
   const matchesRecordFilters = (a: AttendanceRecord) => {
     if (!a.date || a.date < periodStartDate || a.date > periodEndDate) {
@@ -410,25 +410,26 @@ export function computeAttendanceWorkflowDashboard(params: {
     ) {
       return false;
     }
-    const dept = a.department || linkedWorker?.department || "";
+    const dept = String(a.department || linkedWorker?.department || "");
     if (
       filters.departmentFilter !== "ALL" &&
-      dept.toLowerCase() !== filters.departmentFilter.toLowerCase()
+      dept.toLowerCase() !== String(filters.departmentFilter || "").toLowerCase()
     ) {
       return false;
     }
-    const proj =
+    const proj = String(
       a.zone ||
       a.gpsLocationString ||
       a.building ||
       linkedWorker?.assignedProject ||
       linkedWorker?.currentSite ||
-      "Head Office";
+      "Head Office"
+    );
     if (
       filters.projectFilter !== "ALL" &&
-      proj.toLowerCase() !== filters.projectFilter.toLowerCase() &&
+      proj.toLowerCase() !== String(filters.projectFilter || "").toLowerCase() &&
       String(linkedWorker?.assignedProject || linkedWorker?.currentSite || "").toLowerCase() !==
-        filters.projectFilter.toLowerCase()
+        String(filters.projectFilter || "").toLowerCase()
     ) {
       return false;
     }
@@ -475,7 +476,7 @@ export function computeAttendanceWorkflowDashboard(params: {
       { weekday: "long", timeZone: "UTC" }
     );
     const isRestDay = Boolean(
-      sched?.restDays?.some((d) => d.toLowerCase() === weekdayName.toLowerCase())
+      sched?.restDays?.some((d) => String(d || "").toLowerCase() === weekdayName.toLowerCase())
     );
 
     const dayStatus: "Absent" | "Leave" | "Holiday" | "Rest Day" = onApprovedLeave
@@ -538,7 +539,7 @@ export function computeAttendanceWorkflowDashboard(params: {
     if (
       filters.projectFilter !== "ALL" &&
       u.projectName &&
-      u.projectName.toLowerCase() !== filters.projectFilter.toLowerCase()
+      String(u.projectName || "").toLowerCase() !== String(filters.projectFilter || "").toLowerCase()
     ) {
       return false;
     }
@@ -649,7 +650,7 @@ export function computeAttendanceWorkflowDashboard(params: {
       id: `EXC-${u.id}`,
       sourceType: "unmapped",
       category: cat,
-      date: u.eventTime.slice(0, 10),
+      date: String(u.eventTime || "").slice(0, 10),
       workerName: `Unmapped BioID #${u.biometricUserId}`,
       project: u.projectName || "Unassigned",
       workLocationType: u.workLocationType,
@@ -667,14 +668,14 @@ export function computeAttendanceWorkflowDashboard(params: {
     (a) => a.hrReviewStatus === "Pending HR Review" || detectMissingPunchType(a) !== "None"
   ).length;
 
-  const pendingLeavesCount = params.leaveRequests.filter((l) =>
-    l.status.startsWith("Pending")
+  const pendingLeavesCount = (params.leaveRequests || []).filter((l) =>
+    String(l?.status || "").startsWith("Pending")
   ).length;
-  const pendingOtCount = params.overtimeRequests.filter((o) =>
-    o.status.startsWith("Pending")
+  const pendingOtCount = (params.overtimeRequests || []).filter((o) =>
+    String(o?.status || "").startsWith("Pending")
   ).length;
 
-  const filteredDevices = params.devices.filter((d) => {
+  const filteredDevices = (params.devices || []).filter((d) => {
     if (
       filters.workLocationFilter !== "ALL" &&
       d.workLocationType !== filters.workLocationFilter
@@ -684,7 +685,7 @@ export function computeAttendanceWorkflowDashboard(params: {
     if (
       filters.projectFilter !== "ALL" &&
       d.projectName &&
-      d.projectName.toLowerCase() !== filters.projectFilter.toLowerCase()
+      String(d.projectName || "").toLowerCase() !== String(filters.projectFilter || "").toLowerCase()
     ) {
       return false;
     }
@@ -1017,7 +1018,7 @@ export function reconcileEmployeeAttendanceDay(params: {
     timeZone: "UTC",
   });
   const isRestDay = Boolean(
-    sched?.restDays?.some((d) => d.toLowerCase() === weekdayName.toLowerCase())
+    sched?.restDays?.some((d) => String(d || "").toLowerCase() === weekdayName.toLowerCase())
   );
 
   const dayRecord = params.attendanceRecords.find(
@@ -1847,10 +1848,10 @@ export function buildAttendanceReportRows(
     ) {
       return false;
     }
-    const proj = w.assignedProject || w.currentSite || "Head Office";
+    const proj = String(w.assignedProject || w.currentSite || "Head Office");
     if (
       filters.projectFilter !== "ALL" &&
-      proj.toLowerCase() !== filters.projectFilter.toLowerCase()
+      proj.toLowerCase() !== String(filters.projectFilter || "").toLowerCase()
     ) {
       return false;
     }
@@ -1861,7 +1862,7 @@ export function buildAttendanceReportRows(
       return false;
     }
     if (search) {
-      const hay = `${w.employeeId || w.id} ${w.name} ${w.department} ${proj}`.toLowerCase();
+      const hay = `${w.employeeId || w.id} ${w.name || ""} ${w.department || ""} ${proj}`.toLowerCase();
       if (!hay.includes(search)) return false;
     }
     return true;
@@ -1879,18 +1880,18 @@ export function buildAttendanceReportRows(
     ) {
       return false;
     }
-    const dept = a.department || lw?.department || "";
+    const dept = String(a.department || lw?.department || "");
     if (
       filters.departmentFilter !== "ALL" &&
-      dept.toLowerCase() !== filters.departmentFilter.toLowerCase()
+      dept.toLowerCase() !== String(filters.departmentFilter || "").toLowerCase()
     ) {
       return false;
     }
-    const proj = a.zone || a.gpsLocationString || a.building || lw?.assignedProject || "Head Office";
+    const proj = String(a.zone || a.gpsLocationString || a.building || lw?.assignedProject || "Head Office");
     if (
       filters.projectFilter !== "ALL" &&
-      proj.toLowerCase() !== filters.projectFilter.toLowerCase() &&
-      String(lw?.assignedProject || lw?.currentSite || "").toLowerCase() !== filters.projectFilter.toLowerCase()
+      proj.toLowerCase() !== String(filters.projectFilter || "").toLowerCase() &&
+      String(lw?.assignedProject || lw?.currentSite || "").toLowerCase() !== String(filters.projectFilter || "").toLowerCase()
     ) {
       return false;
     }
@@ -2162,7 +2163,7 @@ export function buildAttendanceReportRows(
       return params.devices
         .filter((d) => {
           if (filters.workLocationFilter !== "ALL" && d.workLocationType !== filters.workLocationFilter) return false;
-          if (filters.projectFilter !== "ALL" && d.projectName && d.projectName.toLowerCase() !== filters.projectFilter.toLowerCase()) return false;
+          if (filters.projectFilter !== "ALL" && d.projectName && String(d.projectName || "").toLowerCase() !== String(filters.projectFilter || "").toLowerCase()) return false;
           if (search) {
             const hay = `${d.deviceCode} ${d.deviceName} ${d.model} ${d.serialNumber} ${d.projectName || ""}`.toLowerCase();
             if (!hay.includes(search)) return false;

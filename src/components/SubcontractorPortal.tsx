@@ -1026,16 +1026,16 @@ export function SubcontractorPortal({
                         <div key={w.id} className="flex items-center justify-between p-2.5 rounded-xl border border-slate-100 bg-slate-50 hover:bg-slate-100 transition-colors">
                           <div className="flex items-center gap-2.5">
                             {w.photo ? (
-                              <img src={w.photo} referrerPolicy="no-referrer" alt={w.name} className="w-8 h-8 rounded-full border border-slate-200 shrink-0" />
+                              <img src={w.photo} referrerPolicy="no-referrer" alt={String(w.name || (w as any).fullName || "Worker")} className="w-8 h-8 rounded-full border border-slate-200 shrink-0" />
                             ) : (
                               <div className="w-8 h-8 bg-slate-200 text-slate-500 rounded-full flex items-center justify-center font-bold font-mono text-[11px] shrink-0">
-                                {w.name.charAt(0)}
+                                {String(w.name || (w as any).fullName || "?").charAt(0)}
                               </div>
                             )}
 
                             <div>
                               <span className="text-xs font-black text-slate-800 leading-tight block">
-                                {w.name}
+                                {w.name || (w as any).fullName || w.id || "Unnamed"}
                               </span>
                               <span className="text-[10px] text-slate-400 font-medium block">
                                 {w.trade} | {w.id}

@@ -120,7 +120,7 @@ export function GrvAndCommercialInvoiceView({
         {
           warehouseId: wh.id,
           warehouseName: wh.name,
-          supplierId: `SUP-${supplierName.slice(0, 6).toUpperCase()}`,
+          supplierId: `SUP-${String(supplierName || "SUP").slice(0, 6).toUpperCase()}`,
           supplierName,
           poNumber: poNumber || undefined,
           receivedDate,

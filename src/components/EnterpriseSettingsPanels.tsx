@@ -637,7 +637,7 @@ export const EnterpriseSettingsPanels: React.FC<EnterprisePanelsProps> = ({
                       {log.userName} ({log.role})
                     </td>
                     <td className="py-2.5 pr-3 font-bold text-slate-800">{log.action}</td>
-                    <td className="py-2.5 pr-3">{log.timestamp.replace("T", " ").slice(0, 16)}</td>
+                    <td className="py-2.5 pr-3">{String(log?.timestamp || "").replace("T", " ").slice(0, 16)}</td>
                     <td className="py-2.5 pr-3 font-sans text-slate-600">{log.details}</td>
                     <td className="py-2.5 text-right text-slate-500">TLS Session · 192.168.10.45</td>
                   </tr>

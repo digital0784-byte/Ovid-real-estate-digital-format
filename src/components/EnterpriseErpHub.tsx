@@ -1086,7 +1086,7 @@ export const EnterpriseErpHub: React.FC<EnterpriseErpHubProps> = ({
         const newItem = {
           id: `MAT-${Date.now().toString().slice(-2)}-${Math.floor(1000 + Math.random() * 9000)}`,
           name: newMatItem.name,
-          code: `ACC-${newMatItem.name.substring(0, 3).toUpperCase()}`,
+          code: `ACC-${String(newMatItem.name || "ACC").substring(0, 3).toUpperCase()}`,
           qty: Math.max(0, newMatItem.qty),
           minQty: newMatItem.minQty,
           bundleId: `BUN-CUST-${Date.now().toString().slice(-2)}-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -1156,7 +1156,7 @@ export const EnterpriseErpHub: React.FC<EnterpriseErpHubProps> = ({
         id: `NOT-${Date.now().toString().slice(-4)}-${Math.floor(1000 + Math.random() * 9000)}`,
         type: "AI Rescheduled Workflows",
         title: "AI Autopilot Rescheduled Plan",
-        text: desc.substring(0, 120) + "...",
+        text: String(desc || "").substring(0, 120) + "...",
         channels: ["Push", "Email"],
         time: "Just Now"
       };
@@ -4255,7 +4255,7 @@ export const EnterpriseErpHub: React.FC<EnterpriseErpHubProps> = ({
                 {multiProjects.map(p => (
                   <div key={p.id} className="bg-slate-50 p-4 rounded-xl border space-y-3 relative overflow-hidden">
                     <span className="absolute -top-1 -right-1 px-2.5 py-1 text-[8px] font-black uppercase tracking-widest bg-red-600 text-white rounded-bl-lg">
-                      {p.company.substring(5, 17)}
+                      {String(p.company || "").substring(5, 17)}
                     </span>
                     <div className="space-y-0.5">
                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">ID: {p.id}</p>

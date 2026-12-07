@@ -158,7 +158,7 @@ export function DispatchAndGivView({
         { label: "Gate Pass No", value: giv.gatePassNumber || "-" },
         { label: "Transport No", value: giv.transportNumber || "-" },
         { label: "Vehicle / Driver", value: `${giv.vehicleNumber} / ${giv.driverName}` },
-        { label: "Dispatched At", value: (giv.dispatchedAt || giv.createdAt).slice(0, 16) },
+        { label: "Dispatched At", value: String(giv.dispatchedAt || giv.createdAt || "").slice(0, 16) },
         { label: "Total Valuation", value: `${giv.totalCost.toLocaleString()} ETB` },
       ],
       columns: ["Code", "Material", "Approved", "Prev Issued", "This Dispatch", "Remaining", "Total Cost"],

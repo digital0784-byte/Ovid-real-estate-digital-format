@@ -286,7 +286,7 @@ export const MasterPanelSelector: React.FC<MasterPanelSelectorProps> = ({
 
     const areaM2 = parseFloat(((customWidth * customHeight) / 1000000).toFixed(4));
     const weightKg = parseFloat(Math.max(1.5, areaM2 * 20.2).toFixed(2));
-    const prefix = customCategoryName.substring(0, 3).toUpperCase();
+    const prefix = String(customCategoryName || "PNL").substring(0, 3).toUpperCase();
     const newRecord: MasterPanelRecord = {
       panelId: `AFP-CUST-${Date.now().toString().slice(-4)}`,
       panelCode: `${prefix}-${customWidth}x${customHeight}`,

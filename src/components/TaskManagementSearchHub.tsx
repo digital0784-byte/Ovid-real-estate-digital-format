@@ -879,7 +879,7 @@ export const TaskManagementSearchHub: React.FC<TaskManagementSearchHubProps> = (
                             <span>MRF: {task.relatedRecruitmentNo}</span>
                           </div>
                         )}
-                        {task.relatedPanelSerials && task.relatedPanelSerials.length > 0 && (
+                        {Array.isArray(task.relatedPanelSerials) && task.relatedPanelSerials.length > 0 && (
                           <div className="flex items-center space-x-1 mt-1 text-[10px] text-indigo-600 font-mono">
                             <QrCode size={11} />
                             <span className="truncate">
