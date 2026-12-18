@@ -70,6 +70,7 @@ const CONSTRUCTION_ROLES_CATALOG = [
   { role: UserRole.SURVEYOR, nameEn: "Surveyor", nameAm: "የመሬት ልኬታ መሐንዲስ (ሱርቬየር)" },
   { role: UserRole.TIME_KEEPER, nameEn: "Time Keeper", nameAm: "የሰዓት ተቆጣጣሪ (ታይም ኪፐር)" },
   { role: UserRole.WAREHOUSE_MANAGER, nameEn: "Warehouse Manager", nameAm: "የመጋዘን አስተዳዳሪ" },
+  { role: UserRole.QR_CODE_SCANNER, nameEn: "QR Code Scanner", nameAm: "የQR ኮድ ስካነር (ፓነል መዝጋቢ)" },
   { role: UserRole.HR_MANAGER, nameEn: "HR", nameAm: "የሰው ኃይል አስተዳዳሪ (HR)" },
   { role: UserRole.DRIVER, nameEn: "Driver", nameAm: "የተሽከርካሪ አሽከርካሪ" },
   { role: UserRole.PROCUREMENT_OFFICER, nameEn: "Procurement Officer", nameAm: "የግዢ ኦፊሰር (Procurement Officer)" },

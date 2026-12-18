@@ -299,6 +299,7 @@ export function LoginScreen({ onLoginSuccess, isAmharic, onLanguageToggle, audit
     if (formatted.startsWith("AC")) return UserRole.ACCOUNTANT;
     if (formatted.startsWith("SH")) return UserRole.SECTION_HEAD;
     if (formatted.startsWith("SR")) return UserRole.SURVEYOR;
+    if (formatted.startsWith("QS")) return UserRole.QR_CODE_SCANNER;
     return UserRole.WORKER;
   };
 
@@ -324,6 +325,7 @@ export function LoginScreen({ onLoginSuccess, isAmharic, onLanguageToggle, audit
       case UserRole.ACCOUNTANT: return "AC";
       case UserRole.SECTION_HEAD: return "SH";
       case UserRole.SURVEYOR: return "SR";
+      case UserRole.QR_CODE_SCANNER: return "QS";
       default: return "W";
     }
   };
@@ -1643,6 +1645,7 @@ export function LoginScreen({ onLoginSuccess, isAmharic, onLanguageToggle, audit
                         { role: UserRole.GANG_CHIEF, label: isAmharic ? "የጋንግ ቺፍ (Gang Chief)" : "Gang Chief" },
                         { role: UserRole.ASSEMBLER, label: isAmharic ? "ተገጣጣሚ ሠራተኛ (Assembler)" : "Assembler" },
                         { role: UserRole.WAREHOUSE_MANAGER, label: isAmharic ? "የመጋዘን ሥራ አስኪያጅ (Warehouse Manager)" : "Warehouse Manager" },
+                        { role: UserRole.QR_CODE_SCANNER, label: isAmharic ? "የQR ኮድ ስካነር / ፓነል መዝጋቢ (QR Code Scanner)" : "QR Code Scanner" },
                         { role: UserRole.STORE_MANAGER, label: isAmharic ? "የስቶር ሥራ አስኪያጅ (Store Manager)" : "Store Manager" },
                         { role: UserRole.SITE_MANAGER, label: isAmharic ? "የሳይት ሥራ አስኪያጅ (Site Manager)" : "Site Manager" },
                         { role: UserRole.HR_MANAGER, label: isAmharic ? "የሰው ኃይል / HR (HR Manager)" : "HR / HR Manager" },

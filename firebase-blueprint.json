@@ -240,16 +240,27 @@
     },
     "FormworkPanel": {
       "title": "FormworkPanel",
-      "description": "Formwork systems inventory, tracking casting steel panel installations and stripping cycles.",
+      "description": "Scalable aluminum formwork panel registry supporting 1,000,000+ indexed panel documents.",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
+        "serialNumber": { "type": "string" },
+        "panelName": { "type": "string" },
+        "panelCode": { "type": "string" },
+        "category": { "type": "string" },
+        "bundleNumber": { "type": "string" },
         "type": { "type": "string" },
-        "dimensions": { "type": "string" },
-        "totalQty": { "type": "number" },
-        "deployedQty": { "type": "number" }
+        "size": { "type": "string" },
+        "quantity": { "type": "number" },
+        "location": { "type": "string" },
+        "building": { "type": "string" },
+        "zone": { "type": "string" },
+        "status": { "type": "string" },
+        "castingCyclesCount": { "type": "number" },
+        "remainingUsefulLifePercent": { "type": "number" },
+        "createdAt": { "type": "string" }
       },
-      "required": ["id", "type", "totalQty"]
+      "required": ["id", "serialNumber", "type", "location", "status", "createdAt"]
     },
     "CADFile": {
       "title": "CADFile",

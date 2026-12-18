@@ -48,6 +48,7 @@ export const FORMWORK_ALLOWED_ROLES: readonly UserRole[] = [
   UserRole.SUPER_ADMIN,
   UserRole.HEAD_OFFICE,
   UserRole.WAREHOUSE_MANAGER,
+  UserRole.QR_CODE_SCANNER,
 ];
 
 export type NavigationSectionKey =
@@ -563,6 +564,15 @@ export function buildRawTabPermissions(allTabs: readonly string[]): Record<UserR
       "procurementWorkflow",
       "enterpriseErp",
       "auditLog",
+      "securitySettings",
+      "mobileApps",
+    ],
+    [UserRole.QR_CODE_SCANNER]: [
+      "dashboard",
+      "formworkManagement",
+      "panelTraceability",
+      "taskManagement",
+      "notificationCenter",
       "securitySettings",
       "mobileApps",
     ],

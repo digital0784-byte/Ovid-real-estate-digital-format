@@ -63,6 +63,7 @@ export const DASHBOARD_KIND_BY_ROLE: Record<UserRole, DashboardKind> = {
   [UserRole.STORE_MANAGER]: "warehouse",
   [UserRole.SITE_MANAGER]: "warehouse",
   [UserRole.MATERIAL_HANDLING]: "warehouse",
+  [UserRole.QR_CODE_SCANNER]: "warehouse",
 
   [UserRole.GATE_SECURITY_OFFICER]: "gate",
 

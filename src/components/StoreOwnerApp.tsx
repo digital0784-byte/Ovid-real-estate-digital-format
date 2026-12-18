@@ -11,6 +11,7 @@ import { WarehouseRegistrationModal } from "./warehouse/WarehouseRegistrationMod
 import { AddPanelTypeModal } from "./warehouse/AddPanelTypeModal";
 import { SearchableSmartDropdown, DropdownOption } from "./common/SearchableSmartDropdown";
 import { MasterDataService } from "../services/masterDataService";
+import { buildDailyConsolidatedReports } from "../services/dailyConsolidatedReportService";
 import {
   Store,
   Package,
@@ -741,6 +742,28 @@ export const StoreOwnerApp: React.FC<StoreOwnerAppProps> = ({
   const [dailyConsolidatedReports, setDailyConsolidatedReports] = useState<DailyConsolidatedReport[]>([]);
   const [storeNotifications, setStoreNotifications] = useState<any[]>([]);
   const [internalWarehouseSnapshot, setInternalWarehouseSnapshot] = useState<ErpWarehouseSnapshot | null>(null);
+
+  const computedDailyConsolidatedReports = useMemo(
+    () =>
+      buildDailyConsolidatedReports({
+        existingReports: dailyConsolidatedReports,
+        storeItems,
+        receivingReports,
+        issueRecords,
+        returnRecords,
+        dailyRequisitions,
+        dailyReturnReports,
+      }),
+    [
+      dailyConsolidatedReports,
+      storeItems,
+      receivingReports,
+      issueRecords,
+      returnRecords,
+      dailyRequisitions,
+      dailyReturnReports,
+    ]
+  );
 
   useEffect(() => {
     if (warehouseSnapshot) return;
@@ -4287,30 +4310,82 @@ export const StoreOwnerApp: React.FC<StoreOwnerAppProps> = ({
 
               <div className="flex space-x-2">
                 <button
-                  onClick={() => alert("Daily Site Consolidated Report exported as PDF!")}
+                  onClick={() => {
+                    onLogAction?.("Daily Consolidated Report Print", "Opened print view for Daily Site Consolidated Report");
+                    if (typeof window !== "undefined" && typeof window.print === "function") {
+                      window.print();
+                    }
+                  }}
                   className="px-3.5 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
                 >
                   <Printer size={14} />
-                  <span>Export PDF</span>
+                  <span>{isAmharic ? "PDF አትም" : "Export PDF"}</span>
                 </button>
                 <button
-                  onClick={() => alert("Daily Site Consolidated Report exported as Excel!")}
+                  onClick={() => {
+                    const rows: string[] = [
+                      "Report ID,Date,Site,Material,Opening,Received,Issued,Returned,Lost,Damaged,Closing Stock,Unit",
+                    ];
+                    computedDailyConsolidatedReports.forEach((dcr) => {
+                      dcr.materialSummaries.forEach((mat) => {
+                        rows.push(
+                          [
+                            dcr.id,
+                            dcr.date,
+                            `"${String(dcr.siteName || "").replace(/"/g, '""')}"`,
+                            `"${String(mat.materialName || "").replace(/"/g, '""')}"`,
+                            mat.openingStock,
+                            mat.received,
+                            mat.issued,
+                            mat.returned,
+                            mat.lost,
+                            mat.damaged,
+                            mat.closingStock,
+                            mat.unit || "Pcs",
+                          ].join(",")
+                        );
+                      });
+                    });
+                    const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `daily-site-consumption-${new Date().toISOString().slice(0, 10)}.csv`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    onLogAction?.("Daily Consolidated Report CSV Export", "Exported Daily Site Consolidated Report CSV");
+                  }}
                   className="px-3.5 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
                 >
                   <FileSpreadsheet size={14} />
-                  <span>Export Excel</span>
+                  <span>{isAmharic ? "Excel (CSV) አውርድ" : "Export Excel"}</span>
                 </button>
               </div>
             </div>
 
+            <div className="px-4 py-2.5 bg-slate-950 border border-cyan-500/20 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-cyan-300 font-semibold">
+                {isAmharic
+                  ? "ቀመር፦ የቀሪ ክምችት = የጠዋት መነሻ (Opening) + የገባ (Received) − የወጣ (Issued) + የተመለሰ (Returned)"
+                  : "Formula: Closing Stock = Opening + Received − Issued + Returned"}
+              </span>
+              <span className="text-[11px] font-mono text-slate-400">
+                {isAmharic
+                  ? `${computedDailyConsolidatedReports.length} ዕለታዊ ሪፖርቶች`
+                  : `${computedDailyConsolidatedReports.length} Consolidated Report(s)`}
+              </span>
+            </div>
+
             {/* CONSOLIDATED REPORT CARDS */}
-            {dailyConsolidatedReports.map(dcr => (
+            {computedDailyConsolidatedReports.map(dcr => (
               <div key={dcr.id} className="p-5 bg-slate-950 rounded-2xl border border-slate-800 space-y-4">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2 border-b border-slate-800 pb-3">
                   <div>
                     <span className="text-[10px] font-mono text-cyan-400 uppercase font-bold block">{dcr.id} • {dcr.date}</span>
                     <h3 className="text-base font-black text-white">{dcr.siteName} — {dcr.projectName}</h3>
-                    <p className="text-xs text-slate-400">Site Storekeeper: {dcr.siteStoreOwner}</p>
+                    <p className="text-xs text-slate-400">{isAmharic ? "የሳይት ስቶር ኃላፊ" : "Site Storekeeper"}: {dcr.siteStoreOwner}</p>
                   </div>
 
                   <div className="flex items-center space-x-2">
@@ -4324,23 +4399,23 @@ export const StoreOwnerApp: React.FC<StoreOwnerAppProps> = ({
                 {/* METRICS ROW */}
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono text-xs">
                   <div className="p-3 bg-slate-900 rounded-xl border border-slate-800">
-                    <span className="text-[10px] text-slate-500 uppercase font-bold block">Total Items Issued</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-bold block">{isAmharic ? "ጠቅላላ ወጪ" : "Total Items Issued"}</span>
                     <span className="text-sm font-black text-white mt-1 block">{dcr.totalItemsIssued} Pcs</span>
                   </div>
                   <div className="p-3 bg-slate-900 rounded-xl border border-slate-800">
-                    <span className="text-[10px] text-slate-500 uppercase font-bold block">Items Returned</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-bold block">{isAmharic ? "የተመለሱ" : "Items Returned"}</span>
                     <span className="text-sm font-black text-emerald-400 mt-1 block">{dcr.totalItemsReturned} Pcs</span>
                   </div>
                   <div className="p-3 bg-slate-900 rounded-xl border border-slate-800">
-                    <span className="text-[10px] text-slate-500 uppercase font-bold block">Items Lost</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-bold block">{isAmharic ? "የጠፉ" : "Items Lost"}</span>
                     <span className="text-sm font-black text-rose-400 mt-1 block">{dcr.totalItemsLost} Pcs</span>
                   </div>
                   <div className="p-3 bg-slate-900 rounded-xl border border-slate-800">
-                    <span className="text-[10px] text-slate-500 uppercase font-bold block">Loss Financial Value</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-bold block">{isAmharic ? "የኪሳራ ግምት" : "Loss Financial Value"}</span>
                     <span className="text-sm font-black text-amber-400 mt-1 block">{formatCurrency(dcr.totalLossValueETB, "ETB", "ETB 0")}</span>
                   </div>
                   <div className="p-3 bg-slate-900 rounded-xl border border-slate-800">
-                    <span className="text-[10px] text-slate-500 uppercase font-bold block">Transmitted To HQ</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-bold block">{isAmharic ? "ለHQ የተላከበት" : "Transmitted To HQ"}</span>
                     <span className="text-[10px] text-slate-300 mt-1 block font-sans">{dcr.sentToHeadOfficeAt}</span>
                   </div>
                 </div>
@@ -4350,14 +4425,14 @@ export const StoreOwnerApp: React.FC<StoreOwnerAppProps> = ({
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-900 border-b border-slate-800 text-[10px] font-black uppercase tracking-widest text-slate-400">
-                        <th className="p-3">Material Category</th>
-                        <th className="p-3 text-center">Opening</th>
-                        <th className="p-3 text-center">Received</th>
-                        <th className="p-3 text-center">Issued</th>
-                        <th className="p-3 text-center">Returned</th>
-                        <th className="p-3 text-center">Lost</th>
-                        <th className="p-3 text-center">Damaged</th>
-                        <th className="p-3 text-center">Closing Stock</th>
+                        <th className="p-3">{isAmharic ? "የእቃው አይነት" : "Material Category"}</th>
+                        <th className="p-3 text-center">{isAmharic ? "መነሻ (Opening)" : "Opening"}</th>
+                        <th className="p-3 text-center">{isAmharic ? "የገባ (Received)" : "Received"}</th>
+                        <th className="p-3 text-center">{isAmharic ? "ወጪ (Issued)" : "Issued"}</th>
+                        <th className="p-3 text-center">{isAmharic ? "የተመለሰ (Returned)" : "Returned"}</th>
+                        <th className="p-3 text-center">{isAmharic ? "የጠፋ (Lost)" : "Lost"}</th>
+                        <th className="p-3 text-center">{isAmharic ? "የተበላሸ (Damaged)" : "Damaged"}</th>
+                        <th className="p-3 text-center">{isAmharic ? "ቀሪ ክምችት (Closing)" : "Closing Stock"}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60 font-mono text-xs">

@@ -6,13 +6,20 @@ import {
   doc, 
   getDoc,
   getDocs, 
+  getCountFromServer,
   setDoc, 
   deleteDoc,
   onSnapshot,
   query,
   where,
+  orderBy,
+  startAfter,
+  documentId,
   limit,
-  runTransaction
+  runTransaction,
+  QueryConstraint,
+  QueryDocumentSnapshot,
+  DocumentData
 } from "firebase/firestore";
 import { DEFAULT_DESIGN_CYCLES, PanelDesignLifeSettings } from "./panelLifeService";
 import { DEFAULT_FLOOR_CYCLE_SETTINGS, FloorCycleSettings } from "./floorCycleService";
@@ -30,6 +37,7 @@ import {
   SystemNotification,
   UserRole,
   AluminumFormworkPanel,
+  PanelStatus,
   PanelMovementLog,
   PanelDamageReport,
   PanelRepairRecord,
@@ -179,6 +187,45 @@ interface OutboxItem {
   timestamp: number;
 }
 
+export const MAX_OFFLINE_CACHE_ITEMS = 500;
+export const MAX_FORMWORK_REALTIME_LIMIT = 100;
+
+export function capOfflineCacheList<T>(
+  list: T[],
+  maxItems: number = MAX_OFFLINE_CACHE_ITEMS
+): T[] {
+  if (!Array.isArray(list)) return [];
+  if (maxItems <= 0) return [];
+  return list.length > maxItems ? list.slice(0, maxItems) : list;
+}
+
+export interface FormworkPanelPageQuery {
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot<DocumentData> | null;
+  typeFilter?: string;
+  statusFilter?: string;
+  locationFilter?: string;
+  searchQuery?: string;
+}
+
+export interface FormworkPanelPageResult {
+  items: AluminumFormworkPanel[];
+  nextCursor: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+  pageSize: number;
+  fromCache: boolean;
+}
+
+export interface FormworkPanelAggregateCounts {
+  total: number;
+  active: number;
+  inUse: number;
+  damaged: number;
+  underRepair: number;
+  missing: number;
+  source: "server" | "cache";
+}
+
 // Local Database Cache & Outbox Engine for resilient offline sync
 class OfflineCacheAndOutboxEngine {
   private getStorageKey(collectionName: string): string {
@@ -210,7 +257,7 @@ class OfflineCacheAndOutboxEngine {
       const data = localStorage.getItem(key);
       if (!data) {
         try {
-          localStorage.setItem(key, JSON.stringify(defaultData));
+          localStorage.setItem(key, JSON.stringify(capOfflineCacheList(defaultData)));
         } catch (e) {
           console.warn(`localStorage setItem notice for "${collectionName}":`, e);
         }
@@ -226,8 +273,9 @@ class OfflineCacheAndOutboxEngine {
   public saveCache<T>(collectionName: string, list: T[]): void {
     if (typeof window === "undefined") return;
     const key = this.getStorageKey(collectionName);
+    const bounded = capOfflineCacheList(list);
     try {
-      localStorage.setItem(key, JSON.stringify(list));
+      localStorage.setItem(key, JSON.stringify(bounded));
     } catch (e) {
       console.warn(`localStorage saveCache notice for "${collectionName}":`, e);
     }
@@ -377,7 +425,16 @@ async function fetchCollection<T extends { id: string }>(collectionName: string,
 }
 
 async function writeDocument<T extends { id: string }>(collectionName: string, item: T, defaultData: T[]): Promise<void> {
-  const sanitizedItem = sanitizeForFirestore(item);
+  const normalizedInput: any = { ...item };
+  if (collectionName === "formworkPanels") {
+    if (!normalizedInput.createdAt) {
+      normalizedInput.createdAt = new Date().toISOString();
+    }
+    if (typeof normalizedInput.serialNumber === "string") {
+      normalizedInput.serialNumber = normalizedInput.serialNumber.trim().toUpperCase();
+    }
+  }
+  const sanitizedItem = sanitizeForFirestore(normalizedInput);
   // 1. Update local cache immediately for instantaneous UI updates
   offlineEngine.updateCacheItem<T>(collectionName, sanitizedItem, defaultData);
 
@@ -979,19 +1036,370 @@ export const DbService = {
     await writeDocument<AuditLog>("auditLogs", log, initialAuditLogs);
   },
 
-  // === ALUMINUM FORMWORK PANELS ===
-  async getFormworkPanels(): Promise<AluminumFormworkPanel[]> {
-    return fetchCollection<AluminumFormworkPanel>("formworkPanels", initialFormworkPanels);
+  // === ALUMINUM FORMWORK PANELS (SCALED TO 1,000,000+ DOCS) ===
+  async getFormworkPanels(maxLimit: number = MAX_FORMWORK_REALTIME_LIMIT): Promise<AluminumFormworkPanel[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(maxLimit)));
+    if (canQueryFirestore() && db) {
+      try {
+        const colRef = collection(db, "formworkPanels");
+        const q = query(colRef, orderBy("createdAt", "desc"), limit(safeLimit));
+        const snapshot = await getDocs(q);
+        const items = snapshot.empty
+          ? []
+          : snapshot.docs.map(docSnap => {
+              const data = docSnap.data() as AluminumFormworkPanel;
+              return { ...data, id: data.id || docSnap.id };
+            });
+        return offlineEngine.reconcileWithOutbox<AluminumFormworkPanel>("formworkPanels", items);
+      } catch (err) {
+        console.warn("Ordered formworkPanels query failed, falling back:", err);
+      }
+    }
+    return fetchCollection<AluminumFormworkPanel>("formworkPanels", initialFormworkPanels, safeLimit);
+  },
+
+  async queryFormworkPanelsPage(
+    options: FormworkPanelPageQuery = {}
+  ): Promise<FormworkPanelPageResult> {
+    const pageSize = Math.max(10, Math.min(200, Math.floor(options.pageSize || 50)));
+    const searchRaw = String(options.searchQuery || "").trim();
+    const typeFilter = options.typeFilter && options.typeFilter !== "All" ? options.typeFilter : undefined;
+    const statusFilter = options.statusFilter && options.statusFilter !== "All" ? options.statusFilter : undefined;
+    const locationFilter = options.locationFilter && options.locationFilter !== "All" ? options.locationFilter : undefined;
+
+    const filterLocally = (list: AluminumFormworkPanel[]) => {
+      const q = searchRaw.toLowerCase();
+      return list.filter((panel) => {
+        const matchesSearch =
+          !q ||
+          String(panel.id || "").toLowerCase().includes(q) ||
+          String(panel.serialNumber || "").toLowerCase().includes(q) ||
+          String(panel.bundleNumber || "").toLowerCase().includes(q) ||
+          String(panel.location || "").toLowerCase().includes(q) ||
+          String(panel.zone || "").toLowerCase().includes(q);
+        const matchesType = !typeFilter || panel.type === typeFilter;
+        const matchesStatus = !statusFilter || panel.status === statusFilter;
+        const matchesLocation = !locationFilter || panel.location === locationFilter;
+        return matchesSearch && matchesType && matchesStatus && matchesLocation;
+      });
+    };
+
+    const reconcileReadOnlyWithOutbox = (baseItems: AluminumFormworkPanel[]) => {
+      const map = new Map<string, AluminumFormworkPanel>();
+      for (const item of baseItems) {
+        if (item?.id) map.set(item.id, item);
+      }
+      const pending = offlineEngine
+        .getOutboxQueue()
+        .filter((entry) => entry.collectionName === "formworkPanels");
+      for (const entry of pending) {
+        if (entry.action === "delete") {
+          map.delete(entry.id);
+        } else if (entry.action === "set" && entry.data) {
+          const existing = map.get(entry.id);
+          const merged = existing
+            ? { ...existing, ...entry.data, id: entry.id }
+            : { ...entry.data, id: entry.id };
+          if (filterLocally([merged]).length > 0) {
+            map.set(entry.id, merged);
+          }
+        }
+      }
+      return Array.from(map.values());
+    };
+
+    if (canQueryFirestore() && db) {
+      const colRef = collection(db, "formworkPanels");
+      try {
+        // Indexed Search Path across up to 1,000,000+ docs without full collection scan
+        if (searchRaw) {
+          const upperQ = searchRaw.toUpperCase();
+          const collected = new Map<string, AluminumFormworkPanel>();
+
+          const directDocCandidates = Array.from(new Set([searchRaw, upperQ]));
+          const directSnaps = await Promise.all(
+            directDocCandidates.map((idCand) => getDoc(doc(db, "formworkPanels", idCand)).catch(() => null))
+          );
+          for (const snap of directSnaps) {
+            if (snap && snap.exists()) {
+              const d = snap.data() as AluminumFormworkPanel;
+              const panel = { ...d, id: d.id || snap.id };
+              collected.set(panel.id, panel);
+            }
+          }
+
+          try {
+            const serialRangeQ = query(
+              colRef,
+              where("serialNumber", ">=", upperQ),
+              where("serialNumber", "<=", `${upperQ}\uf8ff`),
+              limit(pageSize)
+            );
+            const rangeSnap = await getDocs(serialRangeQ);
+            rangeSnap.docs.forEach((docSnap) => {
+              const d = docSnap.data() as AluminumFormworkPanel;
+              const panel = { ...d, id: d.id || docSnap.id };
+              collected.set(panel.id, panel);
+            });
+          } catch (rangeErr) {
+            console.warn("[DbService] serialNumber prefix query fallback:", rangeErr);
+          }
+
+          if (collected.size === 0) {
+            try {
+              const locQ = query(colRef, where("location", "==", searchRaw), limit(pageSize));
+              const locSnap = await getDocs(locQ);
+              locSnap.docs.forEach((docSnap) => {
+                const d = docSnap.data() as AluminumFormworkPanel;
+                const panel = { ...d, id: d.id || docSnap.id };
+                collected.set(panel.id, panel);
+              });
+            } catch {}
+          }
+
+          const cachedMatches = filterLocally(
+            offlineEngine.getCache<AluminumFormworkPanel>("formworkPanels", initialFormworkPanels)
+          );
+          for (const p of cachedMatches) {
+            if (!collected.has(p.id)) {
+              collected.set(p.id, p);
+            }
+          }
+
+          const merged = filterLocally(
+            reconcileReadOnlyWithOutbox(Array.from(collected.values()))
+          ).slice(0, pageSize);
+
+          return {
+            items: merged,
+            nextCursor: null,
+            hasMore: false,
+            pageSize,
+            fromCache: false,
+          };
+        }
+
+        // Standard / Filtered Cursor Pagination Path
+        const whereConstraints: QueryConstraint[] = [];
+        if (typeFilter) whereConstraints.push(where("type", "==", typeFilter));
+        if (statusFilter) whereConstraints.push(where("status", "==", statusFilter));
+        if (locationFilter) whereConstraints.push(where("location", "==", locationFilter));
+
+        const buildPagedQuery = (withCreatedAtOrder: boolean) => {
+          const constraints: QueryConstraint[] = [...whereConstraints];
+          if (withCreatedAtOrder) {
+            constraints.push(orderBy("createdAt", "desc"));
+          } else if (whereConstraints.length === 0) {
+            constraints.push(orderBy(documentId(), "desc"));
+          }
+          if (options.cursor) {
+            constraints.push(startAfter(options.cursor));
+          }
+          constraints.push(limit(pageSize + 1));
+          return query(colRef, ...constraints);
+        };
+
+        let snapshot;
+        try {
+          snapshot = await getDocs(buildPagedQuery(true));
+        } catch (idxErr: any) {
+          const msg = String(idxErr?.message || "");
+          if (idxErr?.code === "failed-precondition" || msg.includes("index")) {
+            console.warn(
+              "[DbService] Composite index not yet deployed for formworkPanels filter; falling back to single-index pagination.",
+              idxErr
+            );
+            snapshot = await getDocs(buildPagedQuery(false));
+          } else {
+            throw idxErr;
+          }
+        }
+
+        const hasMore = snapshot.docs.length > pageSize;
+        const pageDocs = hasMore ? snapshot.docs.slice(0, pageSize) : snapshot.docs;
+        const nextCursor = pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null;
+        const items = pageDocs.map((docSnap) => {
+          const data = docSnap.data() as AluminumFormworkPanel;
+          return { ...data, id: data.id || docSnap.id };
+        });
+
+        const finalItems = !options.cursor
+          ? reconcileReadOnlyWithOutbox(items)
+          : items;
+
+        if (!options.cursor && !typeFilter && !statusFilter && !locationFilter && items.length > 0) {
+          offlineEngine.saveCache("formworkPanels", finalItems);
+        }
+
+        return {
+          items: finalItems,
+          nextCursor,
+          hasMore,
+          pageSize,
+          fromCache: false,
+        };
+      } catch (err) {
+        console.warn("[DbService] queryFormworkPanelsPage failed, using local cache:", err);
+      }
+    }
+
+    const cached = offlineEngine.getCache<AluminumFormworkPanel>(
+      "formworkPanels",
+      initialFormworkPanels
+    );
+    const filtered = filterLocally(cached);
+    return {
+      items: filtered.slice(0, pageSize),
+      nextCursor: null,
+      hasMore: filtered.length > pageSize,
+      pageSize,
+      fromCache: true,
+    };
+  },
+
+  async getFormworkPanelCounts(): Promise<FormworkPanelAggregateCounts> {
+    if (canQueryFirestore() && db) {
+      try {
+        const colRef = collection(db, "formworkPanels");
+        const [totalSnap, activeSnap, inUseSnap, damagedSnap, repairSnap, missingSnap] =
+          await Promise.all([
+            getCountFromServer(colRef),
+            getCountFromServer(query(colRef, where("status", "==", PanelStatus.ACTIVE))),
+            getCountFromServer(query(colRef, where("status", "==", PanelStatus.IN_USE))),
+            getCountFromServer(query(colRef, where("status", "==", PanelStatus.DAMAGED))),
+            getCountFromServer(query(colRef, where("status", "==", PanelStatus.UNDER_REPAIR))),
+            getCountFromServer(query(colRef, where("status", "==", PanelStatus.MISSING))),
+          ]);
+
+        return {
+          total: totalSnap.data().count,
+          active: activeSnap.data().count,
+          inUse: inUseSnap.data().count,
+          damaged: damagedSnap.data().count,
+          underRepair: repairSnap.data().count,
+          missing: missingSnap.data().count,
+          source: "server",
+        };
+      } catch (err) {
+        console.warn("[DbService] getCountFromServer failed, using cache counts:", err);
+      }
+    }
+
+    const cached = offlineEngine.getCache<AluminumFormworkPanel>(
+      "formworkPanels",
+      initialFormworkPanels
+    );
+    return {
+      total: cached.reduce((s, p) => s + (Number(p.quantity) || 1), 0),
+      active: cached.filter((p) => p.status === PanelStatus.ACTIVE).reduce((s, p) => s + (Number(p.quantity) || 1), 0),
+      inUse: cached.filter((p) => p.status === PanelStatus.IN_USE).reduce((s, p) => s + (Number(p.quantity) || 1), 0),
+      damaged: cached.filter((p) => p.status === PanelStatus.DAMAGED).reduce((s, p) => s + (Number(p.quantity) || 1), 0),
+      underRepair: cached.filter((p) => p.status === PanelStatus.UNDER_REPAIR).reduce((s, p) => s + (Number(p.quantity) || 1), 0),
+      missing: cached.filter((p) => p.status === PanelStatus.MISSING).reduce((s, p) => s + (Number(p.quantity) || 1), 0),
+      source: "cache",
+    };
+  },
+
+  async findFormworkPanelBySerialOrId(
+    serialNumber: string,
+    idCandidate?: string
+  ): Promise<AluminumFormworkPanel | null> {
+    const cleanSerial = String(serialNumber || "").trim();
+    const upperSerial = cleanSerial.toUpperCase();
+    const cleanId = String(idCandidate || "").trim();
+    const upperId = cleanId.toUpperCase();
+
+    if (!upperSerial && !upperId) return null;
+
+    // 1. Check pending outbox deletions/writes first
+    const outbox = offlineEngine
+      .getOutboxQueue()
+      .filter((entry) => entry.collectionName === "formworkPanels");
+    const deletedIds = new Set<string>();
+    for (const entry of outbox) {
+      if (entry.action === "delete") {
+        deletedIds.add(entry.id.toUpperCase());
+      } else if (entry.action === "set" && entry.data) {
+        deletedIds.delete(entry.id.toUpperCase());
+        const dId = String(entry.data.id || entry.id || "").trim().toUpperCase();
+        const dSerial = String(entry.data.serialNumber || "").trim().toUpperCase();
+        if (
+          (upperSerial && (dSerial === upperSerial || dId === upperSerial)) ||
+          (upperId && (dId === upperId || dSerial === upperId))
+        ) {
+          return { ...entry.data, id: entry.data.id || entry.id };
+        }
+      }
+    }
+
+    // 2. Indexed Firestore point & serial lookup across up to 1,000,000+ docs
+    if (canQueryFirestore() && db) {
+      try {
+        const docIds = Array.from(
+          new Set([upperId, cleanId, upperSerial, cleanSerial].filter(Boolean))
+        );
+        for (const cand of docIds) {
+          if (deletedIds.has(cand.toUpperCase())) continue;
+          const snap = await getDoc(doc(db, "formworkPanels", cand));
+          if (snap.exists()) {
+            const d = snap.data() as AluminumFormworkPanel;
+            const resolved = { ...d, id: d.id || snap.id };
+            if (!deletedIds.has(resolved.id.toUpperCase())) {
+              return resolved;
+            }
+          }
+        }
+
+        const serialValues = Array.from(new Set([upperSerial, cleanSerial, upperId].filter(Boolean)));
+        for (const sVal of serialValues) {
+          const q = query(
+            collection(db, "formworkPanels"),
+            where("serialNumber", "==", sVal),
+            limit(1)
+          );
+          const snap = await getDocs(q);
+          if (!snap.empty) {
+            const docSnap = snap.docs[0];
+            const d = docSnap.data() as AluminumFormworkPanel;
+            const resolved = { ...d, id: d.id || docSnap.id };
+            if (!deletedIds.has(resolved.id.toUpperCase())) {
+              return resolved;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("[DbService] findFormworkPanelBySerialOrId query fallback:", err);
+      }
+    }
+
+    // 3. Offline / cache fallback
+    const cached = offlineEngine.getCache<AluminumFormworkPanel>(
+      "formworkPanels",
+      initialFormworkPanels
+    );
+    const hit = cached.find((p) => {
+      const pId = String(p.id || "").trim().toUpperCase();
+      const pSerial = String(p.serialNumber || "").trim().toUpperCase();
+      if (deletedIds.has(pId)) return false;
+      return (
+        (upperSerial && (pSerial === upperSerial || pId === upperSerial)) ||
+        (upperId && (pId === upperId || pSerial === upperId))
+      );
+    });
+    return hit || null;
   },
 
   subscribeFormworkPanels(
     callback: (panels: AluminumFormworkPanel[]) => void,
-    onError?: (error: any) => void
+    onError?: (error: any) => void,
+    maxLimit: number = MAX_FORMWORK_REALTIME_LIMIT
   ): () => void {
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(maxLimit)));
     if (canQueryFirestore() && db) {
       const colRef = collection(db, "formworkPanels");
+      const boundedQuery = query(colRef, orderBy("createdAt", "desc"), limit(safeLimit));
       const unsubscribe = onSnapshot(
-        colRef,
+        boundedQuery,
         (snapshot) => {
           const items = snapshot.empty
             ? []
@@ -1030,8 +1438,27 @@ export const DbService = {
   },
 
   // === PANEL MOVEMENT LOGS ===
-  async getPanelMovementLogs(): Promise<PanelMovementLog[]> {
-    const items = await fetchCollection<PanelMovementLog>("panelMovementLogs", initialMovementLogs);
+  async getPanelMovementLogs(maxLimit: number = MAX_FORMWORK_REALTIME_LIMIT): Promise<PanelMovementLog[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(maxLimit)));
+    let items: PanelMovementLog[] = [];
+    if (canQueryFirestore() && db) {
+      try {
+        const snapshot = await getDocs(
+          query(collection(db, "panelMovementLogs"), orderBy("timestamp", "desc"), limit(safeLimit))
+        );
+        const raw = snapshot.empty
+          ? []
+          : snapshot.docs.map(docSnap => {
+              const data = docSnap.data() as PanelMovementLog;
+              return { ...data, id: data.id || docSnap.id };
+            });
+        items = offlineEngine.reconcileWithOutbox<PanelMovementLog>("panelMovementLogs", raw);
+      } catch {
+        items = await fetchCollection<PanelMovementLog>("panelMovementLogs", initialMovementLogs, safeLimit);
+      }
+    } else {
+      items = await fetchCollection<PanelMovementLog>("panelMovementLogs", initialMovementLogs, safeLimit);
+    }
     return items.filter(
       x =>
         !x.id?.startsWith("formworkSettings_") &&
@@ -1042,8 +1469,10 @@ export const DbService = {
 
   subscribePanelMovementLogs(
     callback: (logs: PanelMovementLog[]) => void,
-    onError?: (error: any) => void
+    onError?: (error: any) => void,
+    maxLimit: number = MAX_FORMWORK_REALTIME_LIMIT
   ): () => void {
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(maxLimit)));
     const filterLogs = (list: PanelMovementLog[]) =>
       list.filter(
         x =>
@@ -1054,8 +1483,9 @@ export const DbService = {
 
     if (canQueryFirestore() && db) {
       const colRef = collection(db, "panelMovementLogs");
+      const boundedQuery = query(colRef, orderBy("timestamp", "desc"), limit(safeLimit));
       const unsubscribe = onSnapshot(
-        colRef,
+        boundedQuery,
         (snapshot) => {
           const items = snapshot.empty
             ? []
@@ -3293,8 +3723,9 @@ export const DbService = {
   ): () => void {
     if (canQueryFirestore() && db) {
       const colRef = collection(db, "traceablePanels");
+      const bounded = query(colRef, limit(200));
       const unsubscribe = onSnapshot(
-        colRef,
+        bounded,
         (snapshot) => {
           const items = snapshot.empty
             ? []
@@ -3361,8 +3792,9 @@ export const DbService = {
   ): () => void {
     if (canQueryFirestore() && db) {
       const colRef = collection(db, "panelTraceabilityMovements");
+      const bounded = query(colRef, limit(200));
       const unsubscribe = onSnapshot(
-        colRef,
+        bounded,
         (snapshot) => {
           const items = snapshot.empty
             ? []

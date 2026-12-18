@@ -102,6 +102,7 @@ export function normalizeLegacyRole(role: string): string {
   if (lower === "directory") return UserRole.DIRECTOR;
   if (lower === "procurement_officer" || lower === "procurement officer") return UserRole.PROCUREMENT_OFFICER;
   if (lower === "evaluation_committee" || lower === "evaluation committee") return UserRole.EVALUATION_COMMITTEE;
+  if (lower === "qr_code_scanner" || lower === "qr code scanner" || lower === "qr scanner") return UserRole.QR_CODE_SCANNER;
   if (
     lower === "store owner" ||
     lower === "site store owner" ||
@@ -180,6 +181,8 @@ function getPrefixFromRole(role: string): string {
       return "PO";
     case UserRole.EVALUATION_COMMITTEE:
       return "EC";
+    case UserRole.QR_CODE_SCANNER:
+      return "QS";
     default:
       return "W";
   }

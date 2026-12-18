@@ -819,6 +819,8 @@ export default function App() {
             currentUserRole === UserRole.MATERIAL_HANDLING ||
             currentUserRole === UserRole.GATE_SECURITY_OFFICER
           ? "warehouseSiteStore"
+          : currentUserRole === UserRole.QR_CODE_SCANNER
+          ? "formworkManagement"
           : allowed.includes("dashboard")
           ? "dashboard"
           : allowed[0] || "dashboard";
@@ -2020,6 +2022,8 @@ export default function App() {
             setActiveTab("warehouseSiteStore");
           } else if (activeRole === UserRole.SITE_MANAGER || activeRole === UserRole.STORE_MANAGER) {
             setActiveTab("storeOwnerApp");
+          } else if (activeRole === UserRole.QR_CODE_SCANNER) {
+            setActiveTab("formworkManagement");
           }
 
           logAction("User Secure Login", `Method: ${method} | Acted as Acting Role: ${activeRole} | Metadata: ${JSON.stringify(loginLog)}`, activeRole);

@@ -245,6 +245,10 @@ service cloud.firestore {
       return hasAnyRole(['Evaluation Committee', 'evaluation_committee']);
     }
 
+    function isQrCodeScanner() {
+      return hasAnyRole(['QR Code Scanner', 'qr_code_scanner', 'QR Scanner']);
+    }
+
     // Strict Governance Authority: Only the Director can authorize budget allocation and PO issuance
     function isProcurementDirector() {
       return isApprovedUser() && hasAnyRole(['Director', 'director', 'Directory', 'directory']);
@@ -333,6 +337,8 @@ service cloud.firestore {
         ? ['Procurement Officer', 'procurement_officer']
         : getUserRole() in ['Evaluation Committee', 'evaluation_committee']
         ? ['Evaluation Committee', 'evaluation_committee']
+        : getUserRole() in ['QR Code Scanner', 'qr_code_scanner', 'QR Scanner']
+        ? ['QR Code Scanner', 'qr_code_scanner', 'QR Scanner']
         : getUserRole() in ['System Operator', 'system_operator']
         ? ['System Operator', 'system_operator']
         : [getUserRole()];
@@ -761,12 +767,13 @@ service cloud.firestore {
     // 8. Formwork Panels & Panel Logs (Readable by approved users for ERP Dashboard & analytics; writes role-restricted)
     match /formworkPanels/{panelId} {
       allow read: if isApprovedUser();
-      allow create, update, delete: if isDirectorOrAdmin() || isWarehouseRole();
+      allow create, update: if isDirectorOrAdmin() || isWarehouseRole() || isQrCodeScanner();
+      allow delete: if isDirectorOrAdmin() || isWarehouseRole();
     }
 
     match /panelMovementLogs/{logId} {
       allow read: if isApprovedUser();
-      allow create, update: if isDirectorOrAdmin() || isWarehouseRole() || isSiteStoreRole();
+      allow create, update: if isDirectorOrAdmin() || isWarehouseRole() || isSiteStoreRole() || isQrCodeScanner();
       allow delete: if isDirectorOrAdmin();
     }
 
@@ -1859,13 +1866,15 @@ service cloud.firestore {
     // 22.1 traceablePanels
     match /traceablePanels/{panelId} {
       allow read: if isApprovedUser();
-      allow create, update, delete: if isApprovedUser() && isTraceabilityWriter();
+      allow create, update: if isApprovedUser() && (isTraceabilityWriter() || isQrCodeScanner());
+      allow delete: if isApprovedUser() && isTraceabilityWriter();
     }
 
     // 22.2 panelTraceabilityMovements
     match /panelTraceabilityMovements/{movementId} {
       allow read: if isApprovedUser();
-      allow create, update, delete: if isApprovedUser() && isTraceabilityWriter();
+      allow create, update: if isApprovedUser() && (isTraceabilityWriter() || isQrCodeScanner());
+      allow delete: if isApprovedUser() && isTraceabilityWriter();
     }
 
     // 22.3 panelDamageInspections
@@ -1895,7 +1904,7 @@ service cloud.firestore {
     // 22.7 panelTraceabilityAuditLogs (create-only and immutable like auditLogs; readable by approved users like sibling panel traceability collections)
     match /panelTraceabilityAuditLogs/{logId} {
       allow read: if isApprovedUser();
-      allow create: if isApprovedUser() && isTraceabilityWriter() && (
+      allow create: if isApprovedUser() && (isTraceabilityWriter() || isQrCodeScanner()) && (
         !('userId' in incoming()) ||
         incoming().userId == request.auth.uid ||
         isDirectorOrAdmin()

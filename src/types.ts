@@ -30,7 +30,8 @@ export enum UserRole {
   MATERIAL_HANDLING = "Material Handling",
   GATE_SECURITY_OFFICER = "Gate Security Officer",
   PROCUREMENT_OFFICER = "Procurement Officer",
-  EVALUATION_COMMITTEE = "Evaluation Committee"
+  EVALUATION_COMMITTEE = "Evaluation Committee",
+  QR_CODE_SCANNER = "QR Code Scanner"
 }
 
 export interface AuditLog {
@@ -592,6 +593,9 @@ export interface AccessoryMaintenanceRecord {
 export interface AluminumFormworkPanel {
   id: string;
   serialNumber: string;
+  panelName?: string;
+  panelCode?: string;
+  category?: string;
   bundleNumber: string;
   size: string;
   dimensions?: string;

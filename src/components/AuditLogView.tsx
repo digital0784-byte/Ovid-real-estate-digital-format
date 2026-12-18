@@ -159,6 +159,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ logs, isAmharic, t }
     [UserRole.AUDITOR]: "bg-slate-100 text-slate-800 border-slate-300",
     [UserRole.PROCUREMENT_OFFICER]: "bg-cyan-50 text-cyan-800 border-cyan-300",
     [UserRole.EVALUATION_COMMITTEE]: "bg-violet-50 text-violet-800 border-violet-300",
+    [UserRole.QR_CODE_SCANNER]: "bg-emerald-50 text-emerald-800 border-emerald-300",
     [UserRole.DIRECTOR]: "bg-red-50 text-red-800 border-red-300"
   };
 

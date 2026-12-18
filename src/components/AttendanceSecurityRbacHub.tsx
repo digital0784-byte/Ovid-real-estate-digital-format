@@ -392,6 +392,20 @@ const ENTERPRISE_ROLES_SPEC: Record<string, {
       "Cannot create initial purchase requests",
       "STRICTLY FORBIDDEN from approving budget allocations or authorizing POs (Director Only)"
     ]
+  },
+  [UserRole.QR_CODE_SCANNER]: {
+    title: "23. QR Code Scanner",
+    category: "Supply & Warehouse",
+    description: "Field panel scanning specialist registering company formwork panels across sites directly via QR code.",
+    canDo: [
+      "Scan and register formwork panels across any project, building, and zone",
+      "Auto-extract panel type, name, size, and serial from QR code into company database",
+      "Use phone camera or USB/Bluetooth hardware QR/barcode scanner offline or online"
+    ],
+    cannotDo: [
+      "Cannot delete registered panels or approve financial/procurement transactions",
+      "Cannot modify HR payroll or admin security settings"
+    ]
   }
 };
 

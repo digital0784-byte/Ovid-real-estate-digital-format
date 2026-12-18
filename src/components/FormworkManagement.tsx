@@ -44,8 +44,14 @@ import {
   RotateCcw,
   FileSpreadsheet,
   Eye,
-  Globe
+  Globe,
+  X,
+  Keyboard,
+  WifiOff,
+  Sliders,
+  Database
 } from "lucide-react";
+import type { DocumentData, QueryDocumentSnapshot } from "firebase/firestore";
 import { 
   ResponsiveContainer, 
   PieChart, 
@@ -58,7 +64,7 @@ import {
   Tooltip, 
   Legend 
 } from "recharts";
-import { DbService } from "../services/db";
+import { DbService, FormworkPanelAggregateCounts } from "../services/db";
 import { SmartCustomSelect } from "./SmartCustomSelect";
 import { PanelMasterDatabaseView } from "./PanelMasterDatabaseView";
 import { AccessoryMasterDatabaseView } from "./AccessoryMasterDatabaseView";
@@ -67,7 +73,21 @@ import { PanelTraceabilityModule } from "./PanelTraceabilityModule";
 import { MASTER_PANEL_DATABASE } from "../data/panelMasterDatabase";
 import { QrCodeView } from "./QrCodeView";
 import { QrScannerModal, ScannedQrPayload } from "./QrScannerModal";
+import { BatchQrLabelsModal } from "./BatchQrLabelsModal";
 import { DesignCyclesSettingsCard } from "./DesignCyclesSettingsCard";
+import { useHardwareScanner, HardwareScannerTerminator } from "../hooks/useHardwareScanner";
+import {
+  buildPanelAndMovementLog,
+  canRegisterFormworkByScan,
+  extractPanelSpecsFromQr,
+  findDuplicatePanel,
+  HardwareScannerConfig,
+  loadHardwareScannerConfig,
+  loadPendingPanelScans,
+  PendingPanelScanItem,
+  saveHardwareScannerConfig,
+  savePendingPanelScans,
+} from "../services/panelScanRegistrationService";
 import {
   computePanelLife,
   getDesignCycles,
@@ -93,7 +113,8 @@ import {
   CustomsRecord,
   DispatchTransfer,
   SiteReceivingReport,
-  InventoryAuditRecord
+  InventoryAuditRecord,
+  RegisteredSite
 } from "../types";
 
 export const applyPanelRelocation = (
@@ -137,11 +158,15 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   currentUserRole,
   currentUserName
 }) => {
-  // Check permission: strictly Warehouse Manager App, Head Office Manager App, and Admin App (Super Admin)
-  const isAllowedRole = 
+  // Check permission: Warehouse Manager, Head Office, Super Admin, Director, and QR Code Scanner
+  const isQrScannerRole = currentUserRole === UserRole.QR_CODE_SCANNER;
+  const isAllowedRole =
     currentUserRole === UserRole.SUPER_ADMIN ||
     currentUserRole === UserRole.HEAD_OFFICE ||
-    currentUserRole === UserRole.WAREHOUSE_MANAGER;
+    currentUserRole === UserRole.WAREHOUSE_MANAGER ||
+    currentUserRole === UserRole.DIRECTOR ||
+    isQrScannerRole;
+  const canRegisterFormwork = canRegisterFormworkByScan(currentUserRole);
 
   if (!isAllowedRole) {
     return (
@@ -179,6 +204,21 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   const [receivingReports, setReceivingReports] = useState<SiteReceivingReport[]>([]);
   const [inventoryAudits, setInventoryAudits] = useState<InventoryAuditRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [panelCounts, setPanelCounts] = useState<FormworkPanelAggregateCounts>({
+    total: 0,
+    active: 0,
+    inUse: 0,
+    damaged: 0,
+    underRepair: 0,
+    missing: 0,
+    source: "cache",
+  });
+  const [pagedPanels, setPagedPanels] = useState<AluminumFormworkPanel[]>([]);
+  const [nextPageCursor, setNextPageCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMorePanels, setHasMorePanels] = useState(false);
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [isLoadingPage, setIsLoadingPage] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
 
   // --- UI/Interaction States ---
   const [activeSubTab, setActiveSubTab] = useState<
@@ -199,6 +239,9 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     | "scanner"
     | "reports"
   >("dashboard");
+  const [registeredSites, setRegisteredSites] = useState<RegisteredSite[]>(() =>
+    DbService.getCachedRegisteredSites ? DbService.getCachedRegisteredSites() : []
+  );
   const [zones, setZones] = useState<ProjectZone[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyPanelLog[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -241,6 +284,44 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   const [selectedDamageReportForRepair, setSelectedDamageReportForRepair] = useState<PanelDamageReport | null>(null);
   const [showQRLabelModal, setShowQRLabelModal] = useState<AluminumFormworkPanel | null>(null);
   const [showLiveScannerModal, setShowLiveScannerModal] = useState(false);
+
+  // --- Scan-to-Register & Hardware Scanner States ---
+  const [showScanRegisterModal, setShowScanRegisterModal] = useState(isQrScannerRole);
+  const [showCameraBatchScanner, setShowCameraBatchScanner] = useState(false);
+  const [showBatchQrPrintModal, setShowBatchQrPrintModal] = useState(false);
+  const [batchDefaults, setBatchDefaults] = useState<{
+    location: string;
+    building: string;
+    zone: string;
+  }>({
+    location: "Digital Bole Heights",
+    building: "Block A",
+    zone: "Zone A",
+  });
+  const batchDefaultsRef = useRef(batchDefaults);
+  batchDefaultsRef.current = batchDefaults;
+  const [batchRegisteredPanels, setBatchRegisteredPanels] = useState<AluminumFormworkPanel[]>([]);
+  const [batchSkippedCount, setBatchSkippedCount] = useState(0);
+  const [batchFailedCount, setBatchFailedCount] = useState(0);
+  const [batchScanHistory, setBatchScanHistory] = useState<
+    Array<{
+      id: string;
+      serial: string;
+      outcome: "registered" | "skipped" | "failed" | "queued";
+      panelId?: string;
+      message: string;
+      timestamp: string;
+    }>
+  >([]);
+  const [pendingPanelScans, setPendingPanelScans] = useState<PendingPanelScanItem[]>(() =>
+    loadPendingPanelScans()
+  );
+  const [isSyncingPending, setIsSyncingPending] = useState(false);
+  const [hwConfig, setHwConfig] = useState<HardwareScannerConfig>(() =>
+    loadHardwareScannerConfig()
+  );
+  const [showHwConfig, setShowHwConfig] = useState(false);
+  const panelsRef = useRef<AluminumFormworkPanel[]>([]);
 
   // --- Form States ---
   // Add Panel Form
@@ -407,19 +488,73 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const dbPanels = await DbService.getFormworkPanels();
-      const dbMovements = await DbService.getPanelMovementLogs();
-      const dbDamages = await DbService.getPanelDamageReports();
-      const dbRepairs = await DbService.getPanelRepairRecords();
-      const dbZones = await DbService.getZones();
-      const dbShipments = await DbService.getOverseasShipments();
-      const dbCustoms = await DbService.getCustomsRecords();
-      const dbTransfers = await DbService.getDispatchTransfers();
-      const dbReceiving = await DbService.getSiteReceivingReports();
-      const dbAudits = await DbService.getInventoryAudits();
-      const dbLifeSettings = await DbService.getPanelLifeSettings();
+      const [
+        panelsRes,
+        countsRes,
+        firstPageRes,
+        movementsRes,
+        damagesRes,
+        repairsRes,
+        zonesRes,
+        transfersRes,
+        receivingRes,
+        lifeSettingsRes,
+        sitesRes,
+        shipmentsRes,
+        customsRes,
+        auditsRes,
+      ] = await Promise.allSettled([
+        DbService.getFormworkPanels(),
+        DbService.getFormworkPanelCounts(),
+        DbService.queryFormworkPanelsPage({
+          pageSize,
+          typeFilter,
+          statusFilter,
+          locationFilter,
+          searchQuery,
+        }),
+        DbService.getPanelMovementLogs(),
+        DbService.getPanelDamageReports(),
+        DbService.getPanelRepairRecords(),
+        DbService.getZones(),
+        DbService.getDispatchTransfers(),
+        DbService.getSiteReceivingReports(),
+        DbService.getPanelLifeSettings(),
+        DbService.getRegisteredSites(),
+        isQrScannerRole ? Promise.resolve([] as OverseasShipment[]) : DbService.getOverseasShipments(),
+        isQrScannerRole ? Promise.resolve([] as CustomsRecord[]) : DbService.getCustomsRecords(),
+        isQrScannerRole ? Promise.resolve([] as InventoryAuditRecord[]) : DbService.getInventoryAudits(),
+      ]);
+
+      const dbPanels = panelsRes.status === "fulfilled" ? panelsRes.value : [];
+      const dbCounts = countsRes.status === "fulfilled" ? countsRes.value : null;
+      const dbFirstPage = firstPageRes.status === "fulfilled" ? firstPageRes.value : null;
+      const dbMovements = movementsRes.status === "fulfilled" ? movementsRes.value : [];
+      const dbDamages = damagesRes.status === "fulfilled" ? damagesRes.value : [];
+      const dbRepairs = repairsRes.status === "fulfilled" ? repairsRes.value : [];
+      const dbZones = zonesRes.status === "fulfilled" ? zonesRes.value : [];
+      const dbTransfers = transfersRes.status === "fulfilled" ? transfersRes.value : [];
+      const dbReceiving = receivingRes.status === "fulfilled" ? receivingRes.value : [];
+      const dbLifeSettings =
+        lifeSettingsRes.status === "fulfilled"
+          ? lifeSettingsRes.value
+          : DbService.getCachedPanelLifeSettings();
+      const dbSites = sitesRes.status === "fulfilled" ? sitesRes.value : [];
+      const dbShipments = shipmentsRes.status === "fulfilled" ? shipmentsRes.value : [];
+      const dbCustoms = customsRes.status === "fulfilled" ? customsRes.value : [];
+      const dbAudits = auditsRes.status === "fulfilled" ? auditsRes.value : [];
 
       setPanels(dbPanels);
+      if (dbCounts) {
+        setPanelCounts(dbCounts);
+      }
+      if (dbFirstPage) {
+        setPagedPanels(dbFirstPage.items);
+        setNextPageCursor(dbFirstPage.nextCursor);
+        setHasMorePanels(dbFirstPage.hasMore);
+      } else {
+        setPagedPanels(dbPanels);
+      }
       setMovementLogs(dbMovements);
       setDamageReports(dbDamages);
       setRepairRecords(dbRepairs);
@@ -430,6 +565,12 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
       setReceivingReports(dbReceiving);
       setInventoryAudits(dbAudits);
       setLifeSettings(dbLifeSettings);
+      if (dbSites.length > 0) {
+        setRegisteredSites(dbSites);
+        setBatchDefaults((prev) =>
+          prev.location ? prev : { ...prev, location: dbSites[0].projectName }
+        );
+      }
 
       if (dbZones.length > 0) {
         setSelectedZoneId(dbZones[0].id);
@@ -470,8 +611,116 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   };
 
   useEffect(() => {
+    panelsRef.current = panels;
+  }, [panels]);
+
+  const flushPendingPanelScans = async () => {
+    const queue = loadPendingPanelScans();
+    if (queue.length === 0 || (typeof navigator !== "undefined" && !navigator.onLine)) {
+      return;
+    }
+    setIsSyncingPending(true);
+    const remaining: PendingPanelScanItem[] = [];
+    let syncedAny = false;
+    for (const item of queue) {
+      try {
+        await DbService.addFormworkPanel(item.panel);
+        await DbService.addPanelMovementLog(item.log);
+        syncedAny = true;
+      } catch (err) {
+        console.warn("Pending panel scan retry failed:", err);
+        remaining.push(item);
+      }
+    }
+    savePendingPanelScans(remaining);
+    setPendingPanelScans(remaining);
+    setIsSyncingPending(false);
+    if (syncedAny) {
+      await loadData();
+    }
+  };
+
+  useEffect(() => {
+    if (isQrScannerRole) {
+      setActiveSubTab("database");
+    }
+  }, [isQrScannerRole]);
+
+  useEffect(() => {
     loadData();
+    flushPendingPanelScans();
+    const handleOnline = () => {
+      flushPendingPanelScans();
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
   }, []);
+
+  useEffect(() => {
+    saveHardwareScannerConfig(hwConfig);
+  }, [hwConfig]);
+
+  // --- Server-Side Indexed Pagination & Search (Supports 1,000,000+ Records) ---
+  const hasMountedPageEffectRef = useRef(false);
+  useEffect(() => {
+    if (!hasMountedPageEffectRef.current) {
+      hasMountedPageEffectRef.current = true;
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setIsLoadingPage(true);
+      try {
+        const res = await DbService.queryFormworkPanelsPage({
+          pageSize,
+          typeFilter,
+          statusFilter,
+          locationFilter,
+          searchQuery,
+        });
+        if (!cancelled) {
+          setPagedPanels(res.items);
+          setNextPageCursor(res.nextCursor);
+          setHasMorePanels(res.hasMore);
+        }
+      } catch (err) {
+        console.warn("Paginated panel query failed:", err);
+      } finally {
+        if (!cancelled) setIsLoadingPage(false);
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, typeFilter, statusFilter, locationFilter, pageSize]);
+
+  const handleLoadMorePanels = async () => {
+    if (!hasMorePanels || isLoadingMore) return;
+    setIsLoadingMore(true);
+    try {
+      const res = await DbService.queryFormworkPanelsPage({
+        pageSize,
+        cursor: nextPageCursor,
+        typeFilter,
+        statusFilter,
+        locationFilter,
+        searchQuery,
+      });
+      setPagedPanels((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const extra = res.items.filter((p) => !seen.has(p.id));
+        return [...prev, ...extra];
+      });
+      setNextPageCursor(res.nextCursor);
+      setHasMorePanels(res.hasMore);
+    } catch (err) {
+      console.warn("Failed to load next panel page:", err);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
 
   // --- Daily Panel Installation Helper & Action Handlers ---
   const calculateRowArea = (dimensionsStr: string, quantity: number): number => {
@@ -698,12 +947,29 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     return computePanelLife(cycles, designCycles);
   };
 
-  const totalPanelsCount = panels.reduce((sum, p) => sum + p.quantity, 0);
-  const inUseCount = panels.filter(p => p.status === PanelStatus.IN_USE).reduce((sum, p) => sum + p.quantity, 0);
-  const activeCount = panels.filter(p => p.status === PanelStatus.ACTIVE).reduce((sum, p) => sum + p.quantity, 0);
-  const damagedCount = panels.filter(p => p.status === PanelStatus.DAMAGED).reduce((sum, p) => sum + p.quantity, 0);
-  const underRepairCount = panels.filter(p => p.status === PanelStatus.UNDER_REPAIR).reduce((sum, p) => sum + p.quantity, 0);
-  const missingCount = panels.filter(p => p.status === PanelStatus.MISSING).reduce((sum, p) => sum + p.quantity, 0);
+  const localTotalQty = panels.reduce((sum, p) => sum + p.quantity, 0);
+  const totalPanelsCount =
+    panelCounts.source === "server" ? Math.max(panelCounts.total, localTotalQty) : localTotalQty;
+  const inUseCount =
+    panelCounts.source === "server"
+      ? panelCounts.inUse
+      : panels.filter(p => p.status === PanelStatus.IN_USE).reduce((sum, p) => sum + p.quantity, 0);
+  const activeCount =
+    panelCounts.source === "server"
+      ? panelCounts.active
+      : panels.filter(p => p.status === PanelStatus.ACTIVE).reduce((sum, p) => sum + p.quantity, 0);
+  const damagedCount =
+    panelCounts.source === "server"
+      ? panelCounts.damaged
+      : panels.filter(p => p.status === PanelStatus.DAMAGED).reduce((sum, p) => sum + p.quantity, 0);
+  const underRepairCount =
+    panelCounts.source === "server"
+      ? panelCounts.underRepair
+      : panels.filter(p => p.status === PanelStatus.UNDER_REPAIR).reduce((sum, p) => sum + p.quantity, 0);
+  const missingCount =
+    panelCounts.source === "server"
+      ? panelCounts.missing
+      : panels.filter(p => p.status === PanelStatus.MISSING).reduce((sum, p) => sum + p.quantity, 0);
   const totalUsageCycles = panels.reduce((sum, p) => sum + getPanelCycles(p), 0);
 
   const panelsWithLife = panels.map((panel) => ({
@@ -821,62 +1087,105 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     }
   };
 
+  // --- Shared Panel Creation & Persistence Helper ---
+  const createAndPersistPanel = async (params: {
+    serialNumber: string;
+    panelName?: string;
+    panelCode?: string;
+    category?: string;
+    bundleNumber?: string;
+    size?: string;
+    type?: PanelType | string;
+    quantity?: number;
+    location?: string;
+    zone?: string;
+    status?: PanelStatus | string;
+    weight?: number;
+    surfaceArea?: number;
+    floor?: number;
+    building?: string;
+    photo?: string;
+    manufacturerName?: string;
+    barcode?: string;
+    qrCode?: string;
+    initialCycles?: number;
+    movementNotes?: string;
+    preferredId?: string;
+  }): Promise<{ panel: AluminumFormworkPanel; log: PanelMovementLog; queuedOffline: boolean }> => {
+    const currentKnownPanels = [...panelsRef.current, ...pagedPanels, ...pendingPanelScans.map((p) => p.panel)];
+    const { panel, log } = buildPanelAndMovementLog({
+      ...params,
+      currentUserName: currentUserName || currentUserRole,
+      existingPanels: currentKnownPanels,
+      lifeSettings,
+      idStrategy: "unique",
+    });
+
+    const applyOptimisticInsert = () => {
+      panelsRef.current = [panel, ...panelsRef.current].slice(0, 500);
+      setPanels((prev) => [panel, ...prev].slice(0, 500));
+      setPagedPanels((prev) => [panel, ...prev.filter((p) => p.id !== panel.id)]);
+      setPanelCounts((prev) => ({
+        ...prev,
+        total: prev.total + (Number(panel.quantity) || 1),
+        active: panel.status === PanelStatus.ACTIVE ? prev.active + 1 : prev.active,
+        inUse: panel.status === PanelStatus.IN_USE ? prev.inUse + 1 : prev.inUse,
+        damaged: panel.status === PanelStatus.DAMAGED ? prev.damaged + 1 : prev.damaged,
+        underRepair: panel.status === PanelStatus.UNDER_REPAIR ? prev.underRepair + 1 : prev.underRepair,
+        missing: panel.status === PanelStatus.MISSING ? prev.missing + 1 : prev.missing,
+      }));
+    };
+
+    const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+    if (isOffline) {
+      const nextQueue = [...loadPendingPanelScans(), { panel, log, queuedAt: new Date().toISOString() }];
+      savePendingPanelScans(nextQueue);
+      setPendingPanelScans(nextQueue);
+      applyOptimisticInsert();
+      return { panel, log, queuedOffline: true };
+    }
+
+    try {
+      await DbService.addFormworkPanel(panel);
+      await DbService.addPanelMovementLog(log);
+      applyOptimisticInsert();
+      return { panel, log, queuedOffline: false };
+    } catch (err) {
+      console.warn("Panel write failed, queuing locally for retry:", err);
+      const nextQueue = [...loadPendingPanelScans(), { panel, log, queuedAt: new Date().toISOString() }];
+      savePendingPanelScans(nextQueue);
+      setPendingPanelScans(nextQueue);
+      applyOptimisticInsert();
+      return { panel, log, queuedOffline: true };
+    }
+  };
+
   // --- Handlers ---
   const handleRegisterPanel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPanelSerial.trim()) return;
 
-    const initialCycles = Math.max(0, Math.floor(Number(newPanelCyclesUsed) || 0));
-    const designCycles = getDesignCycles(
-      { type: newPanelType },
-      lifeSettings.perType,
-      lifeSettings.defaultCycles
-    );
-    const initialLife = computePanelLife(initialCycles, designCycles);
-
-    const newId = `AFP-${1000 + panels.length + 1}`;
-    const newPanel: AluminumFormworkPanel = {
-      id: newId,
-      serialNumber: newPanelSerial.toUpperCase(),
-      bundleNumber: newPanelBundle || "N/A",
+    await createAndPersistPanel({
+      serialNumber: newPanelSerial,
+      bundleNumber: newPanelBundle,
       size: newPanelSize,
       type: newPanelType,
-      quantity: Number(newPanelQuantity) || 1,
+      quantity: newPanelQuantity,
       location: newPanelLocation,
       zone: newPanelZone,
       status: newPanelStatus,
-      usageCount: initialCycles,
-      castingCyclesCount: initialCycles,
-      remainingUsefulLifePercent: initialLife.remainingPercent,
-      maintenanceCount: 0,
-      totalRepairCost: 0,
-      createdAt: new Date().toISOString(),
-      weight: Number(newPanelWeight) || 14.5,
-      floor: Number(newPanelFloor) || 4,
-      building: newPanelBuilding || "Block A",
-      photo: newPanelPhoto || "https://images.unsplash.com/photo-1590069261209-f8e9b8642343?w=400"
-    };
-
-    await DbService.addFormworkPanel(newPanel);
-    
-    // Log initial audit/movement log
-    const initialLog: PanelMovementLog = {
-      id: `PMV-${Date.now()}`,
-      panelId: newId,
-      fromLocation: "Central Dispatch",
-      fromZone: "Registration",
-      toLocation: newPanelLocation,
-      toZone: newPanelZone,
-      timestamp: new Date().toISOString(),
-      movedBy: currentUserName,
-      notes: "Initial panel registration and site assignment"
-    };
-    await DbService.addPanelMovementLog(initialLog);
+      weight: newPanelWeight,
+      floor: newPanelFloor,
+      building: newPanelBuilding,
+      photo: newPanelPhoto,
+      initialCycles: newPanelCyclesUsed,
+      movementNotes: "Initial panel registration and site assignment",
+    });
 
     // Refresh data
     await loadData();
     setShowAddModal(false);
-    
+
     // Reset inputs
     setNewPanelSerial("");
     setNewPanelBundle("");
@@ -886,6 +1195,151 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     setNewPanelBuilding("Block A");
     setNewPanelPhoto("");
     setNewPanelCyclesUsed(0);
+  };
+
+  // --- Batch Scan-to-Register Handler (Camera + Hardware Scanner) ---
+  const registerPanelFromScan = async (rawOrPayload: string | ScannedQrPayload) => {
+    if (!canRegisterFormwork) return;
+    const rawStr =
+      typeof rawOrPayload === "string"
+        ? rawOrPayload
+        : String(rawOrPayload.raw || rawOrPayload.serialNumber || rawOrPayload.id || "");
+    const nowTime = new Date().toLocaleTimeString();
+
+    const activeSite = batchDefaultsRef.current;
+    const siteName = activeSite.location.trim();
+    const buildingName = activeSite.building.trim();
+    const zoneName = activeSite.zone.trim();
+    if (!siteName || !buildingName || !zoneName) {
+      setBatchFailedCount((c) => c + 1);
+      setBatchScanHistory((prev) => [
+        {
+          id: `SCAN-${Date.now()}-${Math.random()}`,
+          serial: rawStr || "(site missing)",
+          outcome: "failed",
+          message: t(
+            "Please enter Project Name, Building, and Zone first.",
+            "እባክዎ መጀመሪያ የፕሮጀክቱን ስም፣ ህንፃ እና ዞን ይሙሉ።"
+          ),
+          timestamp: nowTime,
+        },
+        ...prev.slice(0, 49),
+      ]);
+      return;
+    }
+
+    const specs = extractPanelSpecsFromQr(rawStr);
+    if (!specs.valid || !specs.serialNumber) {
+      setBatchFailedCount((c) => c + 1);
+      setBatchScanHistory((prev) => [
+        {
+          id: `SCAN-${Date.now()}-${Math.random()}`,
+          serial: specs.serialNumber || rawStr || "(empty)",
+          outcome: "failed",
+          message: t(
+            specs.reasonEn || "QR code is missing panel type/name metadata.",
+            specs.reasonAm || "QR ኮዱ የፓነል አይነት እና ስም መረጃ የለውም።"
+          ),
+          timestamp: nowTime,
+        },
+        ...prev.slice(0, 49),
+      ]);
+      return;
+    }
+
+    const combinedPanels = [...panelsRef.current, ...pagedPanels, ...pendingPanelScans.map((p) => p.panel)];
+    let duplicate = findDuplicatePanel(combinedPanels, {
+      serialNumber: specs.serialNumber,
+      idCandidate: specs.preferredId || specs.serialNumber,
+    });
+    if (!duplicate) {
+      const dbMatch = await DbService.findFormworkPanelBySerialOrId(
+        specs.serialNumber,
+        specs.preferredId || specs.serialNumber
+      );
+      if (dbMatch) {
+        duplicate = dbMatch;
+      }
+    }
+    if (duplicate) {
+      setBatchSkippedCount((c) => c + 1);
+      setBatchScanHistory((prev) => [
+        {
+          id: `SCAN-${Date.now()}-${Math.random()}`,
+          serial: specs.serialNumber,
+          outcome: "skipped",
+          panelId: duplicate.id,
+          message: t(
+            `Already registered (${duplicate.id}${duplicate.panelName ? ` · ${duplicate.panelName}` : ""})`,
+            `ቀድሞ ተመዝግቧል (${duplicate.id}${duplicate.panelName ? ` · ${duplicate.panelName}` : ""})`
+          ),
+          timestamp: nowTime,
+        },
+        ...prev.slice(0, 49),
+      ]);
+      return;
+    }
+
+    try {
+      const { panel, queuedOffline } = await createAndPersistPanel({
+        serialNumber: specs.serialNumber,
+        preferredId: specs.preferredId,
+        panelName: specs.panelName,
+        panelCode: specs.panelCode,
+        category: specs.category,
+        bundleNumber: specs.bundleNumber || "N/A",
+        size: specs.size || "1200x600 mm",
+        type: specs.type || PanelType.WALL,
+        quantity: 1,
+        location: siteName,
+        building: buildingName,
+        zone: zoneName,
+        status: specs.status || PanelStatus.ACTIVE,
+        weight: specs.weight,
+        surfaceArea: specs.surfaceArea,
+        floor: specs.floor || 1,
+        manufacturerName: specs.manufacturerName,
+        barcode: specs.barcode,
+        qrCode: specs.qrCode,
+        initialCycles: 0,
+        movementNotes: "registered by scan",
+      });
+
+      setBatchRegisteredPanels((prev) => [panel, ...prev]);
+      const specSummary = [panel.panelName, panel.type, panel.size].filter(Boolean).join(" · ");
+      setBatchScanHistory((prev) => [
+        {
+          id: `SCAN-${Date.now()}-${Math.random()}`,
+          serial: panel.serialNumber,
+          outcome: queuedOffline ? "queued" : "registered",
+          panelId: panel.id,
+          message: queuedOffline
+            ? t(
+                `Queued offline (${panel.id}) · ${specSummary}`,
+                `ኢንተርኔት ሲመጣ ለመላክ ተይዟል (${panel.id}) · ${specSummary}`
+              )
+            : t(
+                `Registered (${panel.id}) · ${specSummary}`,
+                `ተመዝግቧል (${panel.id}) · ${specSummary}`
+              ),
+          timestamp: nowTime,
+        },
+        ...prev.slice(0, 49),
+      ]);
+    } catch (err) {
+      console.error("Failed to register scanned panel:", err);
+      setBatchFailedCount((c) => c + 1);
+      setBatchScanHistory((prev) => [
+        {
+          id: `SCAN-${Date.now()}-${Math.random()}`,
+          serial: specs.serialNumber,
+          outcome: "failed",
+          message: t("Registration failed", "መመዝገብ አልተቻለም"),
+          timestamp: nowTime,
+        },
+        ...prev.slice(0, 49),
+      ]);
+    }
   };
 
   const handleMovePanel = async (e: React.FormEvent) => {
@@ -1403,7 +1857,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
   }, [activeSubTab]);
 
   // --- Real Hardware Camera Panel QR Scan Handler ---
-  const handlePanelScanSuccess = (payload: ScannedQrPayload) => {
+  const handlePanelScanSuccess = async (payload: ScannedQrPayload) => {
     setShowLiveScannerModal(false);
 
     let parsed: any = null;
@@ -1419,11 +1873,22 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     const scannedSerial = String(payload.serialNumber || parsed?.serialNumber || "").trim();
     const raw = String(payload.raw || "").trim();
 
-    const matched = panels.find(p =>
+    const pool = [...panelsRef.current, ...pagedPanels];
+    let matched: AluminumFormworkPanel | undefined = pool.find(p =>
       (scannedId && (p.id.toLowerCase() === scannedId.toLowerCase() || p.serialNumber.toLowerCase() === scannedId.toLowerCase())) ||
       (scannedSerial && p.serialNumber.toLowerCase() === scannedSerial.toLowerCase()) ||
       (raw && (p.id.toLowerCase() === raw.toLowerCase() || p.serialNumber.toLowerCase() === raw.toLowerCase()))
     );
+
+    if (!matched && (scannedSerial || scannedId || raw)) {
+      const dbHit = await DbService.findFormworkPanelBySerialOrId(
+        scannedSerial || raw,
+        scannedId || raw
+      );
+      if (dbHit) {
+        matched = dbHit;
+      }
+    }
 
     if (matched) {
       setScannedPanel(matched);
@@ -1450,6 +1915,21 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
       setScannerMessage(t(`Scanned code: ${scannedId || raw} - No matching panel found in registry.`, `የተቃኘው ኮድ፡ ${scannedId || raw} - በመዝገብ ውስጥ አልተገኘም።`));
     }
   };
+
+  // --- Hardware HID Scanner Integration (Bluetooth / USB / DataWedge) ---
+  const { lastScan: lastHardwareScan } = useHardwareScanner({
+    enabled: hwConfig.enabled,
+    terminator: hwConfig.terminator,
+    prefixToStrip: hwConfig.prefixToStrip,
+    suffixToStrip: hwConfig.suffixToStrip,
+    onScan: (code) => {
+      if (showScanRegisterModal && canRegisterFormwork) {
+        registerPanelFromScan(code);
+      } else {
+        handlePanelScanSuccess({ raw: code });
+      }
+    },
+  });
 
   // --- Simulate Camera Scanning ---
   const triggerScanSimulation = (code?: string) => {
@@ -1493,10 +1973,16 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     }
   };
 
-  // --- Filtered Panels List ---
-  const filteredPanels = panels.filter(panel => {
+  // --- Filtered Panels List (Backed by Scalable Server Cursor Pages) ---
+  const activePanelSource =
+    pagedPanels.length > 0 || searchQuery.trim() !== "" || typeFilter !== "All" || statusFilter !== "All" || locationFilter !== "All"
+      ? pagedPanels
+      : panels;
+
+  const filteredPanels = activePanelSource.filter(panel => {
     const q = String(searchQuery || "").toLowerCase();
     const matchesSearch = 
+      !q ||
       String(panel.id || "").toLowerCase().includes(q) ||
       String(panel.serialNumber || "").toLowerCase().includes(q) ||
       String(panel.bundleNumber || "").toLowerCase().includes(q) ||
@@ -1849,7 +2335,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     </div>
                     <div>
                       <p className="text-slate-400 text-[10px] uppercase tracking-wider font-semibold">{t("Total Registered", "አጠቃላይ የተመዘገበ")}</p>
-                      <p className="text-xl font-bold text-slate-900">{totalPanelsCount} <span className="text-[10px] text-slate-500 font-normal">{t("panels", "ፓነሎች")}</span></p>
+                      <p className="text-xl font-bold text-slate-900">{totalPanelsCount.toLocaleString()} <span className="text-[10px] text-slate-500 font-normal">{t("panels", "ፓነሎች")}</span></p>
                     </div>
                   </div>
 
@@ -1859,7 +2345,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     </div>
                     <div>
                       <p className="text-slate-400 text-[10px] uppercase tracking-wider font-semibold">{t("In Construction", "በግንባታ ላይ ያለ")}</p>
-                      <p className="text-xl font-bold text-slate-900">{inUseCount} <span className="text-[10px] text-slate-500 font-normal">{t("panels", "ፓነሎች")}</span></p>
+                      <p className="text-xl font-bold text-slate-900">{inUseCount.toLocaleString()} <span className="text-[10px] text-slate-500 font-normal">{t("panels", "ፓነሎች")}</span></p>
                     </div>
                   </div>
 
@@ -1869,7 +2355,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     </div>
                     <div>
                       <p className="text-slate-400 text-[10px] uppercase tracking-wider font-semibold">{t("Active Standby", "ዝግጁ ሆነው ያሉ")}</p>
-                      <p className="text-xl font-bold text-slate-900">{activeCount} <span className="text-[10px] text-slate-500 font-normal">{t("panels", "ፓነሎች")}</span></p>
+                      <p className="text-xl font-bold text-slate-900">{activeCount.toLocaleString()} <span className="text-[10px] text-slate-500 font-normal">{t("panels", "ፓነሎች")}</span></p>
                     </div>
                   </div>
 
@@ -1879,7 +2365,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     </div>
                     <div>
                       <p className="text-slate-400 text-[10px] uppercase tracking-wider font-semibold">{t("Damaged/Repair", "የተበላሹ/ጥገና")}</p>
-                      <p className="text-xl font-bold text-slate-900">{(damagedCount + underRepairCount)} <span className="text-[10px] text-slate-500 font-normal">{t("panels", "ፓነሎች")}</span></p>
+                      <p className="text-xl font-bold text-slate-900">{(damagedCount + underRepairCount).toLocaleString()} <span className="text-[10px] text-slate-500 font-normal">{t("panels", "ፓነሎች")}</span></p>
                     </div>
                   </div>
 
@@ -1889,7 +2375,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     </div>
                     <div>
                       <p className="text-slate-400 text-[10px] uppercase tracking-wider font-semibold">{t("Usage Cycles", "የዑደት አጠቃቀም")}</p>
-                      <p className="text-xl font-bold text-slate-900">{totalUsageCycles} <span className="text-[10px] text-slate-500 font-normal">{t("pours", "ገጠማዎች")}</span></p>
+                      <p className="text-xl font-bold text-slate-900">{totalUsageCycles.toLocaleString()} <span className="text-[10px] text-slate-500 font-normal">{t("pours", "ገጠማዎች")}</span></p>
                     </div>
                   </div>
                 </div>
@@ -2268,6 +2754,21 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                       <Camera size={14} className="text-red-400" />
                       <span>{t("Scan Panel QR", "ፓነል ኪውአር ቃኝ")}</span>
                     </button>
+                    {canRegisterFormwork ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowScanRegisterModal(true)}
+                        className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 shadow-sm transition whitespace-nowrap cursor-pointer shrink-0"
+                        title={t("Batch Scan & Register Panels", "በካሜራ ወይም ስካነር ፓነሎችን በተከታታይ ይመዝግቡ")}
+                      >
+                        <Scan size={14} />
+                        <span>{t("Scan & Register", "ስካን አድርገህ መዝግብ")}</span>
+                      </button>
+                    ) : (
+                      <span className="px-2.5 py-1.5 bg-slate-100 text-slate-600 border border-slate-200 rounded-lg text-[11px] font-semibold whitespace-nowrap">
+                        {t("Lookup Only", "መፈለጊያ ብቻ")}
+                      </span>
+                    )}
                   </div>
 
                   {/* Multi Filters and Add actions */}
@@ -2319,15 +2820,192 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                       </select>
                     </div>
 
-                    <button
-                      onClick={() => setShowAddModal(true)}
-                      className="ml-auto lg:ml-2 bg-red-600 text-white px-3 py-1.5 rounded-lg flex items-center space-x-1 hover:bg-red-700 font-bold transition-colors"
-                    >
-                      <Plus size={14} />
-                      <span>{t("Register Panel", "አዲስ ፓነል መዝግብ")}</span>
-                    </button>
+                    {canRegisterFormwork && (
+                      <button
+                        onClick={() => setShowAddModal(true)}
+                        className="ml-auto lg:ml-2 bg-red-600 text-white px-3 py-1.5 rounded-lg flex items-center space-x-1 hover:bg-red-700 font-bold transition-colors"
+                      >
+                        <Plus size={14} />
+                        <span>{t("Register Panel", "አዲስ ፓነል መዝግብ")}</span>
+                      </button>
+                    )}
                   </div>
 
+                </div>
+
+                {/* Hardware Scanner Toolbar + Pending Offline Queue */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setHwConfig((prev) => ({ ...prev, enabled: !prev.enabled }))
+                        }
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 border transition cursor-pointer ${
+                          hwConfig.enabled
+                            ? "bg-emerald-600 text-white border-emerald-700 shadow-xs"
+                            : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+                        }`}
+                      >
+                        <Keyboard size={14} />
+                        <span>
+                          {t("Scanner mode", "ስካነር ሁነታ")}:{" "}
+                          {hwConfig.enabled ? t("ON", "በርቷል") : t("OFF", "ጠፍቷል")}
+                        </span>
+                      </button>
+
+                      {hwConfig.enabled && (
+                        <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                          <span>
+                            {t("Hardware scanner ready", "ሃርድዌር ስካነር ዝግጁ ነው")}
+                          </span>
+                        </span>
+                      )}
+
+                      {lastHardwareScan && (
+                        <span className="text-[11px] font-mono text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">
+                          {t("Last:", "መጨረሻ:")} {lastHardwareScan}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {pendingPanelScans.length > 0 && (
+                        <div className="flex items-center space-x-2 bg-amber-50 border border-amber-300 text-amber-900 px-2.5 py-1 rounded-lg text-[11px] font-bold">
+                          <WifiOff size={13} />
+                          <span>
+                            {t(
+                              `Pending sync: ${pendingPanelScans.length}`,
+                              `ለመላክ የሚጠባበቁ: ${pendingPanelScans.length}`
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={flushPendingPanelScans}
+                            disabled={isSyncingPending}
+                            className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-bold cursor-pointer"
+                          >
+                            {isSyncingPending
+                              ? t("Syncing...", "በመላክ ላይ...")
+                              : t("Sync Now", "አመሳስል")}
+                          </button>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setShowHwConfig((v) => !v)}
+                        className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[11px] font-semibold flex items-center space-x-1 cursor-pointer"
+                      >
+                        <Sliders size={12} />
+                        <span>{t("Scanner Settings", "የስካነር ቅንብር")}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Focused fallback input + bilingual help card */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-center">
+                    <div className="flex items-center space-x-2">
+                      <input
+                        type="text"
+                        data-scanner-target="true"
+                        placeholder={t(
+                          "Click here and scan (USB / Bluetooth HID)...",
+                          "እዚህ ጠቅ አድርገው ይቃኙ (USB / Bluetooth HID)..."
+                        )}
+                        onKeyDown={(e) => {
+                          const target = e.currentTarget;
+                          if (
+                            !e.defaultPrevented &&
+                            (e.key === "Enter" ||
+                              (hwConfig.terminator !== "Enter" && e.key === "Tab"))
+                          ) {
+                            const val = target.value.trim();
+                            if (val.length >= 4) {
+                              e.preventDefault();
+                              target.value = "";
+                              if (showScanRegisterModal && canRegisterFormwork) {
+                                registerPanelFromScan(val);
+                              } else {
+                                handlePanelScanSuccess({ raw: val });
+                              }
+                            }
+                          }
+                        }}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 focus:border-emerald-500 rounded-lg text-xs font-mono text-slate-900 outline-none"
+                      />
+                    </div>
+                    <div className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2 flex items-start space-x-2">
+                      <Info size={14} className="text-blue-600 shrink-0 mt-0.5" />
+                      <span>
+                        {t(
+                          "Pair your scanner as a Bluetooth keyboard (HID) or plug USB, set it to Enter-suffix, then scan.",
+                          "ስካነርዎን እንደ ብሉቱዝ ኪቦርድ (HID) ያገናኙ ወይም በUSB ይሰኩ፣ መጨረሻውን Enter-suffix ያድርጉ እና ይቃኙ።"
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Optional Hardware Scanner Configuration */}
+                  {showHwConfig && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200 text-[11px]">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          {t("Terminator Key", "መጨረሻ ቁልፍ")}
+                        </label>
+                        <select
+                          value={hwConfig.terminator}
+                          onChange={(e) =>
+                            setHwConfig((prev) => ({
+                              ...prev,
+                              terminator: e.target.value as HardwareScannerTerminator,
+                            }))
+                          }
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-800"
+                        >
+                          <option value="Enter">Enter</option>
+                          <option value="Tab">Tab</option>
+                          <option value="Both">Enter or Tab</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          {t("Strip Prefix", "መጀመሪያ ቀንስ")}
+                        </label>
+                        <input
+                          type="text"
+                          value={hwConfig.prefixToStrip}
+                          onChange={(e) =>
+                            setHwConfig((prev) => ({
+                              ...prev,
+                              prefixToStrip: e.target.value,
+                            }))
+                          }
+                          placeholder={t("Optional prefix", "አማራጭ ቅድመ-ቃል")}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono text-slate-800"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          {t("Strip Suffix", "መጨረሻ ቀንስ")}
+                        </label>
+                        <input
+                          type="text"
+                          value={hwConfig.suffixToStrip}
+                          onChange={(e) =>
+                            setHwConfig((prev) => ({
+                              ...prev,
+                              suffixToStrip: e.target.value,
+                            }))
+                          }
+                          placeholder={t("Optional suffix", "አማራጭ ድህረ-ቃል")}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono text-slate-800"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Bulk selection action bar */}
@@ -2358,6 +3036,37 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     </div>
                   </div>
                 )}
+
+                {/* High-Capacity Million-Scale Status Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 text-white px-4 py-2.5 rounded-xl text-xs">
+                  <div className="flex items-center space-x-2.5">
+                    <Database size={15} className="text-emerald-400 shrink-0" />
+                    <span className="font-bold">
+                      {t(
+                        "Cloud Capacity: 1,000,000+ Panels",
+                        "የዳታቤዝ አቅም፡ እስከ 1,000,000+ ፓነሎች"
+                      )}
+                    </span>
+                    <span className="text-slate-300 font-mono">
+                      · {t("Stored", "የተመዘገበ")}: {totalPanelsCount.toLocaleString()} · {t("Showing", "የታየ")}: {filteredPanels.length.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    {isLoadingPage && (
+                      <RefreshCw size={13} className="animate-spin text-emerald-400" />
+                    )}
+                    <label className="text-[11px] text-slate-300">{t("Rows:", "ገጽ:")}</label>
+                    <select
+                      value={pageSize}
+                      onChange={(e) => setPageSize(Number(e.target.value))}
+                      className="bg-slate-800 border border-slate-700 text-white rounded px-2 py-1 text-[11px] outline-none"
+                    >
+                      <option value={50}>50</option>
+                      <option value={100}>100</option>
+                      <option value={200}>200</option>
+                    </select>
+                  </div>
+                </div>
 
                 {/* Panels Grid/Table */}
                 <div className="overflow-x-auto rounded-xl border border-slate-100">
@@ -2446,7 +3155,12 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                               </div>
                             </td>
                             <td className="p-3">
-                              <span className="font-medium text-slate-800">{panel.type}</span>
+                              <div className="space-y-0.5">
+                                {panel.panelName && (
+                                  <span className="block font-bold text-slate-900">{panel.panelName}</span>
+                                )}
+                                <span className="font-medium text-slate-700">{panel.type}</span>
+                              </div>
                             </td>
                             <td className="p-3 font-bold">{panel.quantity}</td>
                             <td className="p-3">
@@ -2544,6 +3258,31 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                       )}
                     </tbody>
                   </table>
+                </div>
+
+                {/* Server-Side Cursor Pagination Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs">
+                  <div className="text-slate-500 font-mono">
+                    {t(
+                      `Loaded ${filteredPanels.length.toLocaleString()} of ${totalPanelsCount.toLocaleString()} registered panels`,
+                      `ከ ${totalPanelsCount.toLocaleString()} የተመዘገቡ ፓነሎች ${filteredPanels.length.toLocaleString()} ተጭነዋል`
+                    )}
+                  </div>
+                  {hasMorePanels && (
+                    <button
+                      type="button"
+                      onClick={handleLoadMorePanels}
+                      disabled={isLoadingMore}
+                      className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white rounded-xl font-bold flex items-center space-x-2 cursor-pointer transition"
+                    >
+                      {isLoadingMore && <RefreshCw size={13} className="animate-spin" />}
+                      <span>
+                        {isLoadingMore
+                          ? t("Loading next page...", "ቀጣይ ገጽ በመጫን ላይ...")
+                          : t(`Load Next ${pageSize} Panels`, `ቀጣይ ${pageSize} ፓነሎችን ጫን`)}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
               </div>
@@ -6435,7 +7174,247 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
         );
       })()}
 
-      {/* --- REAL HARDWARE CAMERA QR SCANNER MODAL --- */}
+      {/* --- SCAN-TO-REGISTER BATCH REGISTRATION MODAL --- */}
+      {showScanRegisterModal && canRegisterFormwork && (
+        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-2xl border border-slate-200 my-auto max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center space-x-2">
+                <Scan className="text-emerald-600" size={20} />
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {t("Scan & Register Formwork Panels", "ፓነሎችን በስካን መመዝገቢያ")}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {t(
+                      "Set batch defaults below, then scan continuously with phone camera or hardware scanner.",
+                      "ከታች የዚህን ዙር ነባሪ መረጃዎች ይምረጡና በስልክ ካሜራ ወይም በሃርድዌር ስካነር በተከታታይ ይቃኙ።"
+                    )}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScanRegisterModal(false)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Site Assignment ONLY (Project Name, Building, Zone) */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
+                  {t(
+                    "Site Location (Only Project, Building & Zone required)",
+                    "የሳይት አድራሻ (የፕሮጀክቱ ስም፣ ህንፃ እና ዞን ብቻ ይሞላል)"
+                  )}
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                  {t(
+                    "Panel Name, Type, Size & Weight come from QR",
+                    "የፓነል ስም፣ አይነት፣ መጠን እና ክብደት ከQR ይነበባል"
+                  )}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {t("Project Name", "የፕሮጀክቱ ስም")} <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    list="qr-project-suggestions"
+                    value={batchDefaults.location}
+                    placeholder={t("e.g. Digital Bole Heights", "ለምሳሌ፡ ቦሌ ሳይት")}
+                    onChange={(e) =>
+                      setBatchDefaults((d) => ({ ...d, location: e.target.value }))
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-medium focus:border-emerald-500 outline-none"
+                  />
+                  <datalist id="qr-project-suggestions">
+                    {Array.from(
+                      new Set([
+                        ...registeredSites.map((s) => s.projectName).filter(Boolean),
+                        ...zones.map((z) => z.building).filter(Boolean),
+                        ...panels.map((p) => p.location).filter(Boolean),
+                      ])
+                    ).map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {t("Building", "ህንፃ")} <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={batchDefaults.building}
+                    placeholder={t("e.g. Block A / Tower 1", "ለምሳሌ፡ ብሎክ A")}
+                    onChange={(e) =>
+                      setBatchDefaults((d) => ({ ...d, building: e.target.value }))
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-medium focus:border-emerald-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {t("Zone", "ዞን")} <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={batchDefaults.zone}
+                    placeholder={t("e.g. Zone A / Floor 2", "ለምሳሌ፡ ዞን A")}
+                    onChange={(e) =>
+                      setBatchDefaults((d) => ({ ...d, zone: e.target.value }))
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-medium focus:border-emerald-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              {(!batchDefaults.location.trim() ||
+                !batchDefaults.building.trim() ||
+                !batchDefaults.zone.trim()) && (
+                <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                  {t(
+                    "Enter Project Name, Building, and Zone above before scanning panels.",
+                    "ፓነሎችን ከመቃኘትዎ በፊት ከላይ የፕሮጀክቱን ስም፣ ህንፃ እና ዞን ይሙሉ።"
+                  )}
+                </p>
+              )}
+            </div>
+
+            {/* Action buttons + Fallback Hardware Scanner Target */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={
+                  !batchDefaults.location.trim() ||
+                  !batchDefaults.building.trim() ||
+                  !batchDefaults.zone.trim()
+                }
+                onClick={() => setShowCameraBatchScanner(true)}
+                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-sm cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Camera size={15} />
+                <span>{t("Start Phone Camera Batch Scan", "በስልክ ካሜራ መመዝገብ ጀምር")}</span>
+              </button>
+
+              <input
+                type="text"
+                data-scanner-target="true"
+                placeholder={t("Click here & scan with hardware scanner...", "በሃርድዌር ስካነር እዚህ ይቃኙ...")}
+                onKeyDown={(e) => {
+                  const target = e.currentTarget;
+                  if (
+                    !e.defaultPrevented &&
+                    (e.key === "Enter" ||
+                      (hwConfig.terminator !== "Enter" && e.key === "Tab"))
+                  ) {
+                    const val = target.value.trim();
+                    if (val.length >= 4) {
+                      e.preventDefault();
+                      target.value = "";
+                      registerPanelFromScan(val);
+                    }
+                  }
+                }}
+                className="flex-1 min-w-[200px] px-3 py-2.5 bg-slate-50 border border-slate-300 focus:border-emerald-500 rounded-xl text-xs font-mono text-slate-900 outline-none"
+              />
+            </div>
+
+            {/* Live Counters */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-white px-4 py-3 rounded-xl text-xs">
+              <div className="font-mono font-bold">
+                {t(
+                  `Registered ${batchRegisteredPanels.length} · Skipped ${batchSkippedCount} · Failed ${batchFailedCount}`,
+                  `የተመዘገቡ ${batchRegisteredPanels.length} · የተዘለሉ ${batchSkippedCount} · ያልተሳኩ ${batchFailedCount}`
+                )}
+              </div>
+              {pendingPanelScans.length > 0 && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold text-[11px]">
+                  {t(
+                    `Pending sync: ${pendingPanelScans.length}`,
+                    `ለመላክ የሚጠባበቁ: ${pendingPanelScans.length}`
+                  )}
+                </span>
+              )}
+            </div>
+
+            {/* Scrolling list of recent scans */}
+            <div className="border border-slate-200 rounded-xl max-h-52 overflow-y-auto divide-y divide-slate-100 text-xs">
+              {batchScanHistory.length === 0 ? (
+                <div className="p-6 text-center text-slate-400">
+                  {t(
+                    "No panels scanned in this batch yet.",
+                    "በዚህ ዙር እስካሁን የተቃኘ ፓነል የለም።"
+                  )}
+                </div>
+              ) : (
+                batchScanHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-slate-900">
+                        {item.serial}
+                      </span>
+                      <span className="ml-2 text-slate-600">{item.message}</span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                        item.outcome === "registered"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : item.outcome === "queued"
+                            ? "bg-amber-100 text-amber-800"
+                            : item.outcome === "skipped"
+                              ? "bg-slate-100 text-slate-700"
+                              : "bg-rose-100 text-rose-700"
+                      }`}
+                    >
+                      {item.timestamp}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Summary & Print QR Labels */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={batchRegisteredPanels.length === 0}
+                onClick={() => setShowBatchQrPrintModal(true)}
+                className="px-4 py-2 bg-slate-900 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Printer size={14} />
+                <span>
+                  {t(
+                    `Print QR labels for registered panels (${batchRegisteredPanels.length})`,
+                    `ለተመዘገቡ ፓነሎች የQR መለያ አትም (${batchRegisteredPanels.length})`
+                  )}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowScanRegisterModal(false)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                {t("Done", "ጨርስ")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* --- REAL HARDWARE CAMERA QR SCANNER MODAL (LOOKUP MODE) --- */}
       <QrScannerModal
         isOpen={showLiveScannerModal}
         onClose={() => setShowLiveScannerModal(false)}
@@ -6446,6 +7425,29 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
           "የመሳሪያዎን ካሜራ በማንኛውም የአሉሚኒየም ፎርምወርክ ፓነል ኪውአር መለያ ላይ በማነጣጠር መረጃውን በቀጥታ ያግኙ።"
         )}
         expectedType="panel"
+        isAmharic={isAmharic}
+      />
+
+      {/* --- CONTINUOUS CAMERA BATCH REGISTRATION SCANNER MODAL --- */}
+      <QrScannerModal
+        isOpen={showCameraBatchScanner}
+        onClose={() => setShowCameraBatchScanner(false)}
+        onScanSuccess={registerPanelFromScan}
+        title={t("Batch Scan & Register Panels", "በተከታታይ ፓነሎችን ቃኝተው ይመዝግቡ")}
+        description={t(
+          `Registered ${batchRegisteredPanels.length} · Skipped ${batchSkippedCount} · Failed ${batchFailedCount}`,
+          `የተመዘገቡ ${batchRegisteredPanels.length} · የተዘለሉ ${batchSkippedCount} · ያልተሳኩ ${batchFailedCount}`
+        )}
+        expectedType="panel"
+        isAmharic={isAmharic}
+        continuous={true}
+      />
+
+      {/* --- PRINTABLE A4 QR LABELS FOR REGISTERED PANELS --- */}
+      <BatchQrLabelsModal
+        isOpen={showBatchQrPrintModal}
+        onClose={() => setShowBatchQrPrintModal(false)}
+        panels={batchRegisteredPanels}
         isAmharic={isAmharic}
       />
 
