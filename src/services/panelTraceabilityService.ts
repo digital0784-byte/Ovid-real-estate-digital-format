@@ -68,29 +68,7 @@ export interface ConfiguredDimensionOption {
   isStandard: boolean;
 }
 
-export const DEFAULT_DIMENSION_LIBRARY: ConfiguredDimensionOption[] = [
-  { id: "DIM-01", category: "Internal Wall Panel", name: "Standard 1200×600", length: 1200, width: 600, thickness: 65, formatted: "1200 × 600 × 65 mm", weightKg: 18.2, isStandard: true },
-  { id: "DIM-02", category: "Internal Wall Panel", name: "High Wall 2400×600", length: 2400, width: 600, thickness: 65, formatted: "2400 × 600 × 65 mm", weightKg: 36.4, isStandard: true },
-  { id: "DIM-03", category: "External Wall Panel", name: "Standard Exterior 1200×600", length: 1200, width: 600, thickness: 65, formatted: "1200 × 600 × 65 mm", weightKg: 19.1, isStandard: true },
-  { id: "DIM-04", category: "External Wall Panel", name: "Heavy Exterior 2400×600", length: 2400, width: 600, thickness: 65, formatted: "2400 × 600 × 65 mm", weightKg: 38.0, isStandard: true },
-  { id: "DIM-05", category: "Slab Panel", name: "Modular Deck 1200×600", length: 1200, width: 600, thickness: 65, formatted: "1200 × 600 × 65 mm", weightKg: 16.5, isStandard: true },
-  { id: "DIM-06", category: "Slab Panel", name: "Large Deck 1200×450", length: 1200, width: 450, thickness: 65, formatted: "1200 × 450 × 65 mm", weightKg: 12.8, isStandard: true },
-  { id: "DIM-07", category: "Beam Panel", name: "Beam Side 1200×400", length: 1200, width: 400, thickness: 65, formatted: "1200 × 400 × 65 mm", weightKg: 14.2, isStandard: true },
-  { id: "DIM-08", category: "Beam Panel", name: "Beam Soffit 1200×300", length: 1200, width: 300, thickness: 65, formatted: "1200 × 300 × 65 mm", weightKg: 11.0, isStandard: true },
-  { id: "DIM-09", category: "Soffit Panel", name: "Soffit Length 1200×150", length: 1200, width: 150, thickness: 65, formatted: "1200 × 150 × 65 mm", weightKg: 6.5, isStandard: true },
-  { id: "DIM-10", category: "Corner Panel", name: "Internal Corner IC 100×100×2400", length: 2400, width: 100, thickness: 65, formatted: "2400 × 100/100 × 65 mm", weightKg: 15.0, isStandard: true },
-  { id: "DIM-11", category: "Corner Panel", name: "External Corner EC 50×50×2400", length: 2400, width: 50, thickness: 65, formatted: "2400 × 50/50 × 65 mm", weightKg: 9.8, isStandard: true },
-  { id: "DIM-12", category: "CA", name: "Corner Angle CA 100×2400", length: 2400, width: 100, thickness: 65, formatted: "2400 × 100 × 65 mm", weightKg: 11.2, isStandard: true },
-  { id: "DIM-13", category: "IC", name: "Internal Corner IC 150×2400", length: 2400, width: 150, thickness: 65, formatted: "2400 × 150 × 65 mm", weightKg: 13.4, isStandard: true },
-  { id: "DIM-14", category: "SC", name: "Soffit Corner SC 150×1200", length: 1200, width: 150, thickness: 65, formatted: "1200 × 150 × 65 mm", weightKg: 8.5, isStandard: true },
-  { id: "DIM-15", category: "SCR", name: "Soffit Corner Right SCR 150×1200", length: 1200, width: 150, thickness: 65, formatted: "1200 × 150 × 65 mm", weightKg: 8.5, isStandard: true },
-  { id: "DIM-16", category: "Extend Panel", name: "Extension 300×600", length: 600, width: 300, thickness: 65, formatted: "600 × 300 × 65 mm", weightKg: 7.2, isStandard: true },
-  { id: "DIM-17", category: "Door End", name: "Door End DE 2100×150", length: 2100, width: 150, thickness: 65, formatted: "2100 × 150 × 65 mm", weightKg: 12.0, isStandard: true },
-  { id: "DIM-18", category: "Wall End", name: "Wall End WE 2400×200", length: 2400, width: 200, thickness: 65, formatted: "2400 × 200 × 65 mm", weightKg: 15.6, isStandard: true },
-  { id: "DIM-19", category: "Stair Panel", name: "Monolithic Flight Stair Panel 1800×1000", length: 1800, width: 1000, thickness: 65, formatted: "1800 × 1000 × 65 mm", weightKg: 42.0, isStandard: true },
-  { id: "DIM-20", category: "Filler Panel", name: "Adjustable Filler 1200×100", length: 1200, width: 100, thickness: 65, formatted: "1200 × 100 × 65 mm", weightKg: 5.4, isStandard: true },
-  { id: "DIM-21", category: "Special Panel", name: "Cantilever Balcony Shutter 1500×600", length: 1500, width: 600, thickness: 65, formatted: "1500 × 600 × 65 mm", weightKg: 24.5, isStandard: true },
-];
+export const DEFAULT_DIMENSION_LIBRARY: ConfiguredDimensionOption[] = [];
 
 // Valid Status Transitions Map (State Machine)
 const VALID_TRANSITIONS: Record<PanelTraceabilityStatus, PanelTraceabilityStatus[]> = {
@@ -113,395 +91,9 @@ const VALID_TRANSITIONS: Record<PanelTraceabilityStatus, PanelTraceabilityStatus
   RETIRED: [] // Terminal state
 };
 
-// Initial realistic seed panels for Digital Construction ERP System
-const INITIAL_SEED_PANELS: TraceablePanel[] = [
-  {
-    panelId: "PANEL-2026-001",
-    panelCode: "IWP-1200-600",
-    serialNumber: "AL-001245",
-    QRCode: "DIGITAL-ERP://PANEL/AL-001245",
-    barcode: "890123001245",
-    panelType: "Internal Wall Panel",
-    panelCategory: "Internal Wall Panel",
-    dimensions: "1200 × 600 × 65 mm",
-    length: 1200,
-    width: 600,
-    thickness: 65,
-    weight: 18.2,
-    manufacturer: "Mivan Technology Corp",
-    purchaseDate: "2025-08-15",
-    condition: "GOOD",
-    status: "INSTALLED",
-    currentLocation: "Bole Heights → Tower A → Floor 12 → Zone 02",
-    currentWarehouseId: "WH-CENTRAL-01",
-    currentSiteStoreId: "STORE-BOL-01",
-    currentProjectId: "PRJ-001",
-    currentSiteId: "SITE-BOL-01",
-    currentBuildingId: "BLD-A",
-    currentFloorId: "FL-12",
-    currentZoneId: "ZN-02",
-    assignedTeamLeaderId: "USER-TL-01",
-    assignedGangChiefId: "USER-GC-01",
-    assignedSectionHeadId: "USER-SH-01",
-    installationStatus: "INSTALLED",
-    createdAt: "2025-08-15T08:00:00Z",
-    updatedAt: "2026-10-06T14:30:00Z",
-    associatedAccessories: [
-      { accessoryId: "ACC-01", accessoryCode: "PIN-1650", accessoryType: "Pin", dimensions: "16mm × 50mm", quantity: 6, condition: "GOOD", currentLocation: "Bole Heights Tower A Floor 12" },
-      { accessoryId: "ACC-02", accessoryCode: "WDG-01", accessoryType: "Wedge", dimensions: "Cast Iron Standard", quantity: 6, condition: "GOOD", currentLocation: "Bole Heights Tower A Floor 12" },
-      { accessoryId: "ACC-03", accessoryCode: "TIE-1800", accessoryType: "Tie", dimensions: "Tie Rod 1800mm", quantity: 2, condition: "GOOD", currentLocation: "Bole Heights Tower A Floor 12" }
-    ],
-    lastMovementAction: "INSTALL",
-    lastMovementDate: "2026-10-06 09:30 AM",
-    lastUserName: "Kassahun Tadesse (Team Leader)",
-    lastScannedDate: "2026-10-06 09:15 AM",
-    lastScannedBy: "Abebe Bikila (Supervisor)",
-    expectedReturnDate: "2026-10-15",
-    notes: "Core shear wall shuttering, passed post-pour deflection check"
-  },
-  {
-    panelId: "PANEL-2026-002",
-    panelCode: "EWP-2400-600",
-    serialNumber: "AL-001246",
-    QRCode: "DIGITAL-ERP://PANEL/AL-001246",
-    barcode: "890123001246",
-    panelType: "External Wall Panel",
-    panelCategory: "External Wall Panel",
-    dimensions: "2400 × 600 × 65 mm",
-    length: 2400,
-    width: 600,
-    thickness: 65,
-    weight: 38.0,
-    manufacturer: "Kumkang Kind Formwork",
-    purchaseDate: "2025-09-01",
-    condition: "GOOD",
-    status: "AT_SITE_STORE",
-    currentLocation: "Bole Heights Site Store 01 → Rack 03",
-    currentWarehouseId: "WH-CENTRAL-01",
-    currentSiteStoreId: "STORE-BOL-01",
-    currentProjectId: "PRJ-001",
-    currentSiteId: "SITE-BOL-01",
-    installationStatus: "NOT_INSTALLED",
-    createdAt: "2025-09-01T08:00:00Z",
-    updatedAt: "2026-10-06T11:00:00Z",
-    associatedAccessories: [
-      { accessoryId: "ACC-04", accessoryCode: "CA-BRK-01", accessoryType: "Corner accessory", dimensions: "Standard 65mm", quantity: 4, condition: "GOOD", currentLocation: "Site Store 01" }
-    ],
-    lastMovementAction: "RETURN",
-    lastMovementDate: "2026-10-05 04:00 PM",
-    lastUserName: "Mesfin Girma (Site Manager)",
-    lastScannedDate: "2026-10-05 04:05 PM",
-    lastScannedBy: "Mesfin Girma",
-    notes: "Cleaned and oiled after 11th floor strike"
-  },
-  {
-    panelId: "PANEL-2026-003",
-    panelCode: "SLB-1200-600",
-    serialNumber: "AL-001247",
-    QRCode: "DIGITAL-ERP://PANEL/AL-001247",
-    barcode: "890123001247",
-    panelType: "Slab Panel",
-    panelCategory: "Slab Panel",
-    dimensions: "1200 × 600 × 65 mm",
-    length: 1200,
-    width: 600,
-    thickness: 65,
-    weight: 16.5,
-    manufacturer: "Mivan Technology Corp",
-    purchaseDate: "2025-08-15",
-    condition: "NEW",
-    status: "AVAILABLE",
-    currentLocation: "Central Warehouse A → Section B → Rack 02 → Bay 01",
-    currentWarehouseId: "WH-CENTRAL-01",
-    installationStatus: "NOT_INSTALLED",
-    createdAt: "2025-08-15T08:00:00Z",
-    updatedAt: "2026-10-04T10:00:00Z",
-    lastMovementAction: "RECEIVE",
-    lastMovementDate: "2026-10-01 10:00 AM",
-    lastUserName: "Dawit Haile (Warehouse Manager)",
-    lastScannedDate: "2026-10-01 10:10 AM",
-    lastScannedBy: "Dawit Haile",
-    notes: "Pristine condition, stored on wooden pallets"
-  },
-  {
-    panelId: "PANEL-2026-004",
-    panelCode: "STP-1800-1000",
-    serialNumber: "STAIR-2026-001",
-    QRCode: "DIGITAL-ERP://PANEL/STAIR-2026-001",
-    barcode: "890123009001",
-    panelType: "Stair Panel",
-    panelCategory: "Stair Panel",
-    dimensions: "1800 × 1000 × 65 mm",
-    length: 1800,
-    width: 1000,
-    thickness: 65,
-    weight: 42.0,
-    manufacturer: "Kumkang Kind Formwork",
-    purchaseDate: "2025-10-10",
-    condition: "GOOD",
-    status: "ASSIGNED",
-    currentLocation: "CMC CBD Tower 2 → Core Staircase Block A",
-    currentWarehouseId: "WH-CENTRAL-01",
-    currentSiteStoreId: "STORE-CMC-01",
-    currentProjectId: "PRJ-002",
-    currentSiteId: "SITE-CMC-02",
-    currentBuildingId: "BLD-CMC-T2",
-    currentFloorId: "FL-05",
-    currentZoneId: "ZN-STAIR-CORE",
-    assignedTeamLeaderId: "USER-TL-02",
-    assignedGangChiefId: "USER-GC-02",
-    installationStatus: "IN_PROGRESS",
-    stairConfig: {
-      riserHeightMm: 175,
-      treadDepthMm: 280,
-      totalSteps: 16,
-      stairWidthMm: 1000,
-      flightAngleDeg: 32,
-      landingLengthMm: 1200,
-      stringerType: "Integrated Aluminum Stringer Box"
-    },
-    createdAt: "2025-10-10T08:00:00Z",
-    updatedAt: "2026-10-07T08:15:00Z",
-    lastMovementAction: "ASSIGN",
-    lastMovementDate: "2026-10-07 08:00 AM",
-    lastUserName: "Bereket Alemu (Site Manager)",
-    notes: "Staircase pre-assembly verified with total station survey"
-  },
-  {
-    panelId: "PANEL-2026-005",
-    panelCode: "CA-100-2400",
-    serialNumber: "CA-00892",
-    QRCode: "DIGITAL-ERP://PANEL/CA-00892",
-    barcode: "890123008920",
-    panelType: "CA",
-    panelCategory: "CA",
-    dimensions: "2400 × 100 × 65 mm",
-    length: 2400,
-    width: 100,
-    thickness: 65,
-    weight: 11.2,
-    manufacturer: "Aluma Systems International",
-    purchaseDate: "2025-06-20",
-    condition: "MINOR_DAMAGE",
-    status: "DAMAGED",
-    currentLocation: "Bole Heights Site Store 01 → Quarantine Area",
-    currentSiteStoreId: "STORE-BOL-01",
-    currentProjectId: "PRJ-001",
-    installationStatus: "NOT_INSTALLED",
-    createdAt: "2025-06-20T08:00:00Z",
-    updatedAt: "2026-10-06T15:20:00Z",
-    lastMovementAction: "DAMAGE_REPORT",
-    lastMovementDate: "2026-10-06 03:20 PM",
-    lastUserName: "Abebe Bikila (Supervisor)",
-    notes: "Flange bent at lower pinhole #4 during premature strike"
-  },
-  {
-    panelId: "PANEL-2026-006",
-    panelCode: "BMP-1200-400",
-    serialNumber: "AL-001248",
-    QRCode: "DIGITAL-ERP://PANEL/AL-001248",
-    barcode: "890123001248",
-    panelType: "Beam Panel",
-    panelCategory: "Beam Panel",
-    dimensions: "1200 × 400 × 65 mm",
-    length: 1200,
-    width: 400,
-    thickness: 65,
-    weight: 14.2,
-    manufacturer: "Mivan Technology Corp",
-    purchaseDate: "2025-08-15",
-    condition: "GOOD",
-    status: "ISSUED",
-    currentLocation: "Kazanchis Finance Tower → Floor 07 → Beam Grid B4",
-    currentSiteStoreId: "STORE-KAZ-01",
-    currentProjectId: "PRJ-003",
-    currentBuildingId: "BLD-KAZ-01",
-    currentFloorId: "FL-07",
-    assignedTeamLeaderId: "USER-TL-03",
-    installationStatus: "IN_PROGRESS",
-    createdAt: "2025-08-15T08:00:00Z",
-    updatedAt: "2026-10-06T16:00:00Z",
-    lastMovementAction: "ISSUE",
-    lastMovementDate: "2026-10-06 01:15 PM",
-    lastUserName: "Zeleke Bekele (Site Manager)",
-    notes: "Issued for main transfer girder formwork"
-  },
-  {
-    panelId: "PANEL-2026-007",
-    panelCode: "IC-150-2400",
-    serialNumber: "IC-00341",
-    QRCode: "DIGITAL-ERP://PANEL/IC-00341",
-    barcode: "890123003410",
-    panelType: "IC",
-    panelCategory: "IC",
-    dimensions: "2400 × 150 × 65 mm",
-    length: 2400,
-    width: 150,
-    thickness: 65,
-    weight: 13.4,
-    manufacturer: "Kumkang Kind Formwork",
-    purchaseDate: "2025-09-01",
-    condition: "UNDER_REPAIR",
-    status: "UNDER_REPAIR",
-    currentLocation: "Central Workshop → Bay 02 Welding Station",
-    currentWarehouseId: "WH-CENTRAL-01",
-    installationStatus: "NOT_INSTALLED",
-    createdAt: "2025-09-01T08:00:00Z",
-    updatedAt: "2026-10-05T14:00:00Z",
-    lastMovementAction: "REPAIR_START",
-    lastMovementDate: "2026-10-05 02:00 PM",
-    lastUserName: "Tadesse Woldemariam (Senior Welder)",
-    notes: "Corner stiffener crack undergoing TIG aluminum re-welding"
-  },
-  {
-    panelId: "PANEL-2026-008",
-    panelCode: "SOF-1200-150",
-    serialNumber: "AL-001249",
-    QRCode: "DIGITAL-ERP://PANEL/AL-001249",
-    barcode: "890123001249",
-    panelType: "Soffit Panel",
-    panelCategory: "Soffit Panel",
-    dimensions: "1200 × 150 × 65 mm",
-    length: 1200,
-    width: 150,
-    thickness: 65,
-    weight: 6.5,
-    manufacturer: "Mivan Technology Corp",
-    purchaseDate: "2025-08-15",
-    condition: "GOOD",
-    status: "IN_TRANSIT",
-    currentLocation: "In Transit: Central Warehouse A → Sarbet Mixed-Use Site",
-    currentWarehouseId: "WH-CENTRAL-01",
-    currentProjectId: "PRJ-004",
-    installationStatus: "NOT_INSTALLED",
-    createdAt: "2025-08-15T08:00:00Z",
-    updatedAt: "2026-10-07T07:30:00Z",
-    lastMovementAction: "TRANSFER",
-    lastMovementDate: "2026-10-07 07:30 AM",
-    lastUserName: "Dawit Haile (Warehouse Manager)",
-    notes: "Dispatched on Flatbed Truck ET-3-48902 with dispatch note DSP-2026-189"
-  }
-];
+const INITIAL_SEED_PANELS: TraceablePanel[] = [];
 
-// Seed chronological movement logs for AL-001245 as specified in Section 5
-const INITIAL_SEED_MOVEMENTS: PanelTraceabilityMovement[] = [
-  {
-    movementId: "MOV-2026-001",
-    panelId: "PANEL-2026-001",
-    serialNumber: "AL-001245",
-    panelCode: "IWP-1200-600",
-    action: "RECEIVE",
-    fromLocation: "Supplier Overseas Shipping Container",
-    toLocation: "Warehouse A (Central Receiving)",
-    userId: "USER-WM-01",
-    userName: "Dawit Haile",
-    userRole: "Warehouse Manager",
-    timestamp: "2026-10-01T08:30:00Z",
-    reason: "Initial import batch receipt & QA verification",
-    conditionBefore: "NEW",
-    conditionAfter: "NEW",
-    statusBefore: "IN_TRANSIT",
-    statusAfter: "AVAILABLE",
-    notes: "Passed optical dimension scan and surface thickness audit"
-  },
-  {
-    movementId: "MOV-2026-002",
-    panelId: "PANEL-2026-001",
-    serialNumber: "AL-001245",
-    panelCode: "IWP-1200-600",
-    action: "TRANSFER",
-    fromLocation: "Warehouse A",
-    toLocation: "Site Store 01 (Bole Heights)",
-    projectId: "PRJ-001",
-    projectName: "Bole Heights Luxury Residential Tower",
-    siteId: "SITE-BOL-01",
-    siteName: "Bole Heights Phase 1 Site",
-    userId: "USER-WM-01",
-    userName: "Dawit Haile",
-    userRole: "Warehouse Manager",
-    timestamp: "2026-10-02T10:15:00Z",
-    reason: "Dispatched per site material request MR-BOL-2026-001",
-    conditionBefore: "NEW",
-    conditionAfter: "GOOD",
-    statusBefore: "AVAILABLE",
-    statusAfter: "AT_SITE_STORE",
-    notes: "Shipped on truck ET-3-1284, accepted by Mesfin Girma"
-  },
-  {
-    movementId: "MOV-2026-003",
-    panelId: "PANEL-2026-001",
-    serialNumber: "AL-001245",
-    panelCode: "IWP-1200-600",
-    action: "ISSUE",
-    fromLocation: "Site Store 01",
-    toLocation: "Team Leader Kassahun Tadesse",
-    projectId: "PRJ-001",
-    projectName: "Bole Heights Luxury Residential Tower",
-    buildingId: "Tower A",
-    floorId: "Floor 12",
-    zoneId: "Zone 02",
-    assignedTeamLeaderId: "USER-TL-01",
-    userId: "USER-SO-01",
-    userName: "Mesfin Girma",
-    userRole: "Site Manager",
-    timestamp: "2026-10-03T07:45:00Z",
-    reason: "Formwork erection for 12th floor shear walls",
-    conditionBefore: "GOOD",
-    conditionAfter: "GOOD",
-    statusBefore: "AT_SITE_STORE",
-    statusAfter: "ISSUED",
-    notes: "Expected return date 2026-10-15"
-  },
-  {
-    movementId: "MOV-2026-004",
-    panelId: "PANEL-2026-001",
-    serialNumber: "AL-001245",
-    panelCode: "IWP-1200-600",
-    action: "ASSIGN",
-    fromLocation: "Site Laydown Area",
-    toLocation: "Building B → Floor 12",
-    projectId: "PRJ-001",
-    buildingId: "Tower A",
-    floorId: "Floor 12",
-    zoneId: "Zone 02",
-    assignedTeamLeaderId: "USER-TL-01",
-    assignedGangChiefId: "USER-GC-01",
-    userId: "USER-TL-01",
-    userName: "Kassahun Tadesse",
-    userRole: "Team Leader",
-    timestamp: "2026-10-03T09:00:00Z",
-    reason: "Hoisted via tower crane to Level 12 deck",
-    conditionBefore: "GOOD",
-    conditionAfter: "GOOD",
-    statusBefore: "ISSUED",
-    statusAfter: "ASSIGNED",
-    notes: "Crane operator signaled safe landing on working platform"
-  },
-  {
-    movementId: "MOV-2026-005",
-    panelId: "PANEL-2026-001",
-    serialNumber: "AL-001245",
-    panelCode: "IWP-1200-600",
-    action: "INSTALL",
-    fromLocation: "Deck Stacking",
-    toLocation: "Building B → Floor 12 → Zone 02",
-    projectId: "PRJ-001",
-    buildingId: "Tower A",
-    floorId: "Floor 12",
-    zoneId: "Zone 02",
-    assignedTeamLeaderId: "USER-TL-01",
-    userId: "USER-TL-01",
-    userName: "Kassahun Tadesse",
-    userRole: "Team Leader",
-    timestamp: "2026-10-04T11:20:00Z",
-    reason: "Pin and wedge erection with adjacent external wall panel",
-    conditionBefore: "GOOD",
-    conditionAfter: "GOOD",
-    statusBefore: "ASSIGNED",
-    statusAfter: "INSTALLED",
-    notes: "Plumb line verified within ±1.5mm tolerance"
-  }
-];
+const INITIAL_SEED_MOVEMENTS: PanelTraceabilityMovement[] = [];
 
 export class PanelTraceabilityService {
   // Load panels (DbService / Firestore is primary source of truth, localStorage as offline fallback)
@@ -530,12 +122,7 @@ export class PanelTraceabilityService {
       }
     }
 
-    if (!dbPanels || dbPanels.length === 0) {
-      dbPanels = INITIAL_SEED_PANELS;
-      this.savePanels(INITIAL_SEED_PANELS);
-    }
-
-    return dbPanels;
+    return dbPanels || [];
   }
 
   // Save panels (DbService / Firestore is primary store, localStorage is offline fallback)
@@ -576,11 +163,7 @@ export class PanelTraceabilityService {
       }
     }
 
-    if (!dbDims || dbDims.length === 0) {
-      dbDims = DEFAULT_DIMENSION_LIBRARY;
-      this.saveDimensionsLibrary(DEFAULT_DIMENSION_LIBRARY);
-    }
-    return dbDims;
+    return dbDims || [];
   }
 
   static saveDimensionsLibrary(dimensions: ConfiguredDimensionOption[]): void {
@@ -646,12 +229,7 @@ export class PanelTraceabilityService {
       }
     }
 
-    if (!dbMovements || dbMovements.length === 0) {
-      dbMovements = INITIAL_SEED_MOVEMENTS;
-      this.saveMovements(INITIAL_SEED_MOVEMENTS);
-    }
-
-    let list = dbMovements;
+    let list = dbMovements || [];
     if (panelId) {
       list = list.filter(m => m.panelId === panelId || m.serialNumber === panelId);
     }
@@ -781,7 +359,9 @@ export class PanelTraceabilityService {
       UserRole.SITE_ENGINEER,
       UserRole.PROJECT_MANAGER,
       UserRole.HEAD_OFFICE,
+      UserRole.DIRECTOR,
       UserRole.SUPER_ADMIN,
+      UserRole.QR_CODE_SCANNER,
       "Warehouse Manager",
       "Site Manager",
       "Store Manager",
@@ -792,7 +372,10 @@ export class PanelTraceabilityService {
       "Project Manager",
       "Head Office",
       "Head Office Manager",
-      "Super Admin"
+      "Director",
+      "Directory",
+      "Super Admin",
+      "QR Code Scanner"
     ];
     return allowedRoles.some(r => r.toLowerCase() === role.toLowerCase());
   }
@@ -800,7 +383,7 @@ export class PanelTraceabilityService {
   // Get permitted quick actions for scanned panel based on role
   static getPermittedActions(role?: string): PanelTraceabilityAction[] {
     const r = (role || "").toLowerCase();
-    if (r.includes("super admin")) {
+    if (r.includes("super admin") || r.includes("director")) {
       return ["RECEIVE", "TRANSFER", "ISSUE", "ASSIGN", "INSTALL", "DISASSEMBLE", "RETURN", "DAMAGE_REPORT", "MISSING_REPORT", "REPAIR_START", "REPAIR_COMPLETE"];
     }
     if (r.includes("warehouse")) {
@@ -1665,7 +1248,7 @@ export class PanelTraceabilityService {
           category: "Aluminum Formwork Panel Tracking Notifications",
           priority: "High",
           status: "Unread",
-          targetRoles: ["Warehouse Manager"],
+          targetRoles: ["Warehouse Manager", "Director", "Super Admin"],
           sender: "Panel Reconciliation Engine",
           actionTab: "panelTraceability",
           actionUrl: "/traceability",

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense, lazy, startTransition } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { DbService } from "./services/db";
 import { auth, db, isFirebaseReady, handleFirestoreError, OperationType, getDocWithCacheFallback } from "./firebase";
@@ -6,6 +6,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import { QRCodeSVG } from "qrcode.react";
 import { isTemporarilyDisabled } from "./config/features";
+import { runLegacyDemoCleanupOnce } from "./services/legacyDemoCleanup";
 import {
   resolveUserRole,
   isSensitiveRole,
@@ -49,52 +50,76 @@ import {
   BiometricDeviceMapping
 } from "./types";
 
-// Component imports
+// First-paint static component imports
 import { Dashboard } from "./components/Dashboard";
-import { Attendance } from "./components/Attendance";
-import { PlanningScheduler } from "./components/PlanningScheduler";
-import { DailyProgress } from "./components/DailyProgress";
-import { Performance } from "./components/Performance";
-import { SafetyQuality } from "./components/SafetyQuality";
-import { AIPredictions } from "./components/AIPredictions";
-import { AdminPanel } from "./components/AdminPanel";
-import { AuditLogView } from "./components/AuditLogView";
-import { AiPhotoInspection } from "./components/AiPhotoInspection";
-import { BiometricAttendanceBoard } from "./components/BiometricAttendanceBoard";
-import { FingerprintAttendanceBoard } from "./components/FingerprintAttendanceBoard";
-import { BiometricEnrollmentKiosk } from "./components/BiometricEnrollmentKiosk";
-import { HeadOfficeSyncModule } from "./components/HeadOfficeSyncModule";
-import { SiteLayout } from "./components/SiteLayout";
-import { CadDrawingModule } from "./components/CadDrawingModule";
-import { ProjectDocumentManager } from "./components/ProjectDocumentManager";
-import { SiteRegistrationAndActivity } from "./components/SiteRegistrationAndActivity";
-import { SurveyingInstrumentModule } from "./components/SurveyingInstrumentModule";
 import { LoginScreen } from "./components/LoginScreen";
-import { SecuritySettingsHub } from "./components/SecuritySettingsHub";
-import { EnterpriseErpHub } from "./components/EnterpriseErpHub";
-import { FinanceErpHub } from "./components/FinanceErpHub";
-import { WorkerProfiles } from "./components/WorkerProfiles";
-import { FormworkManagement } from "./components/FormworkManagement";
-import { MobileAppsHub } from "./components/MobileAppsHub";
-import { LaunchReadinessHub } from "./components/LaunchReadinessHub";
-import { SubcontractorPortal } from "./components/SubcontractorPortal";
-import { StoreOwnerApp } from "./components/StoreOwnerApp";
-import { WarehouseSiteStoreModule } from "./components/warehouse/WarehouseSiteStoreModule";
-import { SiteStoreMaterialMovementHub } from "./components/SiteStoreMaterialMovementHub";
-import { CustomInputGovernanceHub } from "./components/CustomInputGovernanceHub";
 import { NotificationBellDropdown } from "./components/NotificationBellDropdown";
 import { EnterpriseNotificationCenter } from "./components/EnterpriseNotificationCenter";
 import { LiveNotificationToast } from "./components/LiveNotificationToast";
 import { NotificationService } from "./services/notificationService";
-import { PanelTraceabilityModule } from "./components/PanelTraceabilityModule";
-import { TaskManagementSearchHub } from "./components/TaskManagementSearchHub";
 import { normalizeLegacyTabToWarehouse, WarehouseHubSectionId } from "./config/warehouseSections";
-import { FirestoreDataExplorer } from "./components/FirestoreDataExplorer";
-import { HrmEnterpriseModule, HrmSubTab } from "./components/hrm/HrmEnterpriseModule";
+import type { HrmSubTab } from "./components/hrm/HrmEnterpriseModule";
 import { resolveBiometricMappingPermissions } from "./services/biometricMappingService";
 import { PWAInstallButton } from "./components/PWAInstallButton";
 import { OfflineIndicator } from "./components/OfflineIndicator";
-import { ProcurementWorkflowHub } from "./components/ProcurementWorkflowHub";
+import { TabChunkErrorBoundary, TabLoadingFallback } from "./components/TabChunkErrorBoundary";
+
+let lazyChunkGeneration = 0;
+
+function lazyNamed<T extends React.ComponentType<any>, K extends string>(
+  factory: () => Promise<Record<K, T>>,
+  exportName: K
+): React.FC<React.ComponentProps<T>> {
+  let cachedGeneration = -1;
+  let cachedLazy: React.LazyExoticComponent<T> | null = null;
+  return function LazyTabAdapter(props: React.ComponentProps<T>) {
+    if (!cachedLazy || cachedGeneration !== lazyChunkGeneration) {
+      cachedGeneration = lazyChunkGeneration;
+      cachedLazy = lazy(() => factory().then((m) => ({ default: m[exportName] })));
+    }
+    const LazyComponent = cachedLazy;
+    return <LazyComponent {...props} />;
+  };
+}
+
+// Lazy-loaded heavy tab modules
+const FormworkManagement = lazyNamed(() => import("./components/FormworkManagement"), "FormworkManagement");
+const PanelTraceabilityModule = lazyNamed(() => import("./components/PanelTraceabilityModule"), "PanelTraceabilityModule");
+const FinanceErpHub = lazyNamed(() => import("./components/FinanceErpHub"), "FinanceErpHub");
+const EnterpriseErpHub = lazyNamed(() => import("./components/EnterpriseErpHub"), "EnterpriseErpHub");
+const HrmEnterpriseModule = lazyNamed(() => import("./components/hrm/HrmEnterpriseModule"), "HrmEnterpriseModule");
+const WarehouseSiteStoreModule = lazyNamed(() => import("./components/warehouse/WarehouseSiteStoreModule"), "WarehouseSiteStoreModule");
+const SiteStoreMaterialMovementHub = lazyNamed(() => import("./components/SiteStoreMaterialMovementHub"), "SiteStoreMaterialMovementHub");
+const ProcurementWorkflowHub = lazyNamed(() => import("./components/ProcurementWorkflowHub"), "ProcurementWorkflowHub");
+const CustomInputGovernanceHub = lazyNamed(() => import("./components/CustomInputGovernanceHub"), "CustomInputGovernanceHub");
+const TaskManagementSearchHub = lazyNamed(() => import("./components/TaskManagementSearchHub"), "TaskManagementSearchHub");
+const FirestoreDataExplorer = lazyNamed(() => import("./components/FirestoreDataExplorer"), "FirestoreDataExplorer");
+const AdminPanel = lazyNamed(() => import("./components/AdminPanel"), "AdminPanel");
+const AuditLogView = lazyNamed(() => import("./components/AuditLogView"), "AuditLogView");
+const SecuritySettingsHub = lazyNamed(() => import("./components/SecuritySettingsHub"), "SecuritySettingsHub");
+const WorkerProfiles = lazyNamed(() => import("./components/WorkerProfiles"), "WorkerProfiles");
+const MobileAppsHub = lazyNamed(() => import("./components/MobileAppsHub"), "MobileAppsHub");
+const LaunchReadinessHub = lazyNamed(() => import("./components/LaunchReadinessHub"), "LaunchReadinessHub");
+const HeadOfficeSyncModule = lazyNamed(() => import("./components/HeadOfficeSyncModule"), "HeadOfficeSyncModule");
+const SurveyingInstrumentModule = lazyNamed(() => import("./components/SurveyingInstrumentModule"), "SurveyingInstrumentModule");
+const BiometricAttendanceBoard = lazyNamed(() => import("./components/BiometricAttendanceBoard"), "BiometricAttendanceBoard");
+const FingerprintAttendanceBoard = lazyNamed(() => import("./components/FingerprintAttendanceBoard"), "FingerprintAttendanceBoard");
+const BiometricEnrollmentKiosk = lazyNamed(() => import("./components/BiometricEnrollmentKiosk"), "BiometricEnrollmentKiosk");
+const StoreOwnerApp = lazyNamed(() => import("./components/StoreOwnerApp"), "StoreOwnerApp");
+const Performance = lazyNamed(() => import("./components/Performance"), "Performance");
+const SafetyQuality = lazyNamed(() => import("./components/SafetyQuality"), "SafetyQuality");
+const AIPredictions = lazyNamed(() => import("./components/AIPredictions"), "AIPredictions");
+const DailyProgress = lazyNamed(() => import("./components/DailyProgress"), "DailyProgress");
+const Attendance = lazyNamed(() => import("./components/Attendance"), "Attendance");
+const SiteRegistrationAndActivity = lazyNamed(() => import("./components/SiteRegistrationAndActivity"), "SiteRegistrationAndActivity");
+
+// Lazy-loaded temporarily disabled modules
+const PlanningScheduler = lazyNamed(() => import("./components/PlanningScheduler"), "PlanningScheduler");
+const AiPhotoInspection = lazyNamed(() => import("./components/AiPhotoInspection"), "AiPhotoInspection");
+const SiteLayout = lazyNamed(() => import("./components/SiteLayout"), "SiteLayout");
+const CadDrawingModule = lazyNamed(() => import("./components/CadDrawingModule"), "CadDrawingModule");
+const ProjectDocumentManager = lazyNamed(() => import("./components/ProjectDocumentManager"), "ProjectDocumentManager");
+const SubcontractorPortal = lazyNamed(() => import("./components/SubcontractorPortal"), "SubcontractorPortal");
 import { useBackNavigation } from "./hooks/useBackNavigation";
 import {
   buildTabPermissions,
@@ -203,10 +228,17 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [isAmharic, setIsAmharic] = useState(true);
   const [activeTab, setActiveTab] = useState("dashboard");
+  const [lazyRetryNonce, setLazyRetryNonce] = useState(0);
   const [warehouseInitialSection, setWarehouseInitialSection] = useState<WarehouseHubSectionId | undefined>(undefined);
   const [hrmInitialSubTab, setHrmInitialSubTab] = useState<HrmSubTab>("dashboard");
   const [navigationHistory, setNavigationHistory] = useState<string[]>([]);
   const [showModulesMenu, setShowModulesMenu] = useState(false);
+
+  const setActiveTabWithTransition = (nextTab: string) => {
+    startTransition(() => {
+      setActiveTab(nextTab);
+    });
+  };
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       return window.innerWidth >= 1280;
@@ -255,6 +287,11 @@ export default function App() {
     document.documentElement.style.fontSize = `${basePx}px`;
   }, [zoomLevel]);
 
+  // One-time cleanup of legacy demo records from local cache & outbox (never deletes Firestore)
+  useEffect(() => {
+    runLegacyDemoCleanupOnce();
+  }, []);
+
   // Navigate to tab with history tracking & auto-close drawer on mobile
   const navigateToTab = (newTab: string) => {
     const resolved = normalizeLegacyTabToWarehouse(newTab, currentUserRole);
@@ -287,7 +324,7 @@ export default function App() {
       if (prev.length > 0 && prev[prev.length - 1] === activeTab) return prev;
       return [...prev.slice(-25), activeTab];
     });
-    setActiveTab(targetTab);
+    setActiveTabWithTransition(targetTab);
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setIsSidebarOpen(false);
     }
@@ -302,9 +339,9 @@ export default function App() {
       const updated = [...navigationHistory];
       const previousTab = updated.pop()!;
       setNavigationHistory(updated);
-      setActiveTab(previousTab);
+      setActiveTabWithTransition(previousTab);
     } else {
-      setActiveTab("dashboard");
+      setActiveTabWithTransition("dashboard");
     }
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setIsSidebarOpen(false);
@@ -780,7 +817,7 @@ export default function App() {
 
   const allTabs = getVisibleAllTabs();
 
-  // Aluminum Formwork Management System is strictly controlled ONLY by Warehouse Manager App, Head Office Manager App, and Admin App
+  // Aluminum Formwork Management System is controlled by Super Admin, Director, Head Office, Warehouse Manager, and QR Code Scanner
   const formworkAllowedRoles = FORMWORK_ALLOWED_ROLES;
 
   const tabPermissions: Record<UserRole, string[]> = buildTabPermissions();
@@ -806,7 +843,7 @@ export default function App() {
       if (resolved.initialSection) {
         setWarehouseInitialSection(resolved.initialSection);
       }
-      setActiveTab(resolved.tab);
+      setActiveTabWithTransition(resolved.tab);
       return;
     }
 
@@ -835,7 +872,7 @@ export default function App() {
           ? `Access Denied — Finance ERP Hub is restricted to Finance Manager, Director, and Office Manager (current role: ${currentUserRole}).`
           : `Access Denied — Your role (${currentUserRole}) is not authorized for this module.`
       });
-      setActiveTab(fallback);
+      setActiveTabWithTransition(fallback);
     }
   }, [currentUserRole, activeTab]);
 
@@ -853,7 +890,7 @@ export default function App() {
 
   const { exitHint } = useBackNavigation({
     activeTab,
-    setActiveTab,
+    setActiveTab: setActiveTabWithTransition,
     enabled: isAuthenticated && !isPendingUser,
     onBack: () => setIsSidebarOpen(false),
   });
@@ -1200,7 +1237,7 @@ export default function App() {
     // Listen for custom tab navigation events dispatched by notifications
     const handleTabNav = (e: CustomEvent<string>) => {
       if (e.detail) {
-        setActiveTab(e.detail);
+        setActiveTabWithTransition(e.detail);
       }
     };
     window.addEventListener("navigate_to_app_tab" as any, handleTabNav);
@@ -2019,11 +2056,11 @@ export default function App() {
             activeRole === UserRole.MATERIAL_HANDLING ||
             activeRole === UserRole.GATE_SECURITY_OFFICER
           ) {
-            setActiveTab("warehouseSiteStore");
+            setActiveTabWithTransition("warehouseSiteStore");
           } else if (activeRole === UserRole.SITE_MANAGER || activeRole === UserRole.STORE_MANAGER) {
-            setActiveTab("storeOwnerApp");
+            setActiveTabWithTransition("storeOwnerApp");
           } else if (activeRole === UserRole.QR_CODE_SCANNER) {
-            setActiveTab("formworkManagement");
+            setActiveTabWithTransition("formworkManagement");
           }
 
           logAction("User Secure Login", `Method: ${method} | Acted as Acting Role: ${activeRole} | Metadata: ${JSON.stringify(loginLog)}`, activeRole);
@@ -2263,7 +2300,7 @@ export default function App() {
     >
       {/* Live Floating Notification Toast */}
       <LiveNotificationToast
-        onNavigateToTab={(tab) => setActiveTab(tab)}
+        onNavigateToTab={(tab) => navigateToTab(tab)}
         isAmharic={isAmharic}
         currentUserRole={currentUserRole}
         currentUserId={currentUserProfile?.uid}
@@ -3292,6 +3329,14 @@ export default function App() {
             </button>
           </div>
         )}
+        <TabChunkErrorBoundary
+          resetKey={`${activeTab}-${lazyRetryNonce}`}
+          onRetryImport={() => {
+            lazyChunkGeneration += 1;
+            setLazyRetryNonce((prev) => prev + 1);
+          }}
+        >
+        <Suspense fallback={<TabLoadingFallback />}>
         {activeTab === "dashboard" && (
           <Dashboard 
             workers={workers} 
@@ -3301,7 +3346,7 @@ export default function App() {
             isAmharic={isAmharic}
             t={t}
             activeTab={activeTab}
-            setActiveTab={setActiveTab}
+            setActiveTab={setActiveTabWithTransition}
             onNavigateToTab={navigateToTab}
             currentUserRole={currentUserRole}
             currentUserProfile={currentUserProfile}
@@ -3584,6 +3629,7 @@ export default function App() {
             isAmharic={isAmharic}
             currentUserRole={currentUserRole}
             currentUserName={currentUserProfile?.displayName || `${currentUserRole} User`}
+            currentUserUid={currentUserProfile?.uid || auth?.currentUser?.uid || ""}
           />
         )}
 
@@ -3656,6 +3702,8 @@ export default function App() {
             onAddTeam={handleAddTeam}
             isAmharic={isAmharic}
             t={t}
+            currentUserName={currentUserProfile?.displayName || `${currentUserRole} User`}
+            currentUserUid={currentUserProfile?.uid || auth?.currentUser?.uid || ""}
           />
         )}
 
@@ -3675,7 +3723,7 @@ export default function App() {
             workers={workers}
             teams={teams}
             onAddSnag={(newSnag) => setQualitySnags(prev => [newSnag, ...prev])}
-            onNavigateToTab={(tab) => setActiveTab(tab)}
+            onNavigateToTab={(tab) => navigateToTab(tab)}
           />
         )}
 
@@ -3708,7 +3756,7 @@ export default function App() {
             currentUserRole={currentUserRole}
             currentUserId={currentUserProfile?.uid}
             selectedProject={selectedProject || "ALL"}
-            onNavigateToTab={(tabName) => setActiveTab(tabName)}
+            onNavigateToTab={(tabName) => navigateToTab(tabName)}
             onLogAudit={(action, details) => logAction(action, details)}
             systemNotifications={notifications}
             onMarkAsRead={handleMarkAsReadNotification}
@@ -3765,7 +3813,7 @@ export default function App() {
             currentUserName={currentUserProfile?.displayName || "Authorized ERP User"}
             currentUserUid={currentUserProfile?.uid || auth?.currentUser?.uid || "USER-SYSTEM"}
             currentUserProfile={currentUserProfile}
-            onNavigateToTab={(tab) => setActiveTab(tab)}
+            onNavigateToTab={(tab) => navigateToTab(tab)}
           />
         )}
 
@@ -3777,6 +3825,8 @@ export default function App() {
             currentUserName={currentUserProfile?.displayName || `${currentUserRole} User`}
           />
         )}
+        </Suspense>
+        </TabChunkErrorBoundary>
       </main>
       </div>
 

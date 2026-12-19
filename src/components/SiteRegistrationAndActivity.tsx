@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import { Worker, Team, AttendanceRecord, UserRole, RegisteredSite } from "../types";
 import { DbService } from "../services/db";
+import { canRegisterSiteRecord } from "../services/projectRegistrationService";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar, Legend } from "recharts";
 
 export type { RegisteredSite };
@@ -318,7 +319,7 @@ export const SiteRegistrationAndActivity: React.FC<SiteRegistrationAndActivityPr
   }, [actCompletedQty, actManpower, selectedBld, selectedFlr, selectedZone]);
 
   // --- ROLE CHECKS ---
-  const canRegisterSite = currentUserRole === UserRole.HEAD_OFFICE || currentUserRole === UserRole.SUPERVISOR;
+  const canRegisterSite = canRegisterSiteRecord(currentUserRole);
   const canPerformDailyActivity = currentUserRole === UserRole.TEAM_LEADER || currentUserRole === UserRole.SUPERVISOR;
   const canApproveTomorrowPlan = currentUserRole === UserRole.SUPERVISOR || currentUserRole === UserRole.HEAD_OFFICE;
 
@@ -578,7 +579,11 @@ export const SiteRegistrationAndActivity: React.FC<SiteRegistrationAndActivityPr
                     <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
                       🏢 {isAmharic ? "አዲስ ሳይት መመዝገቢያ ፎርም" : "Register New Construction Site"}
                     </h3>
-                    <p className="text-[10px] text-slate-400">Available to Head Office & Supervisors</p>
+                    <p className="text-[10px] text-slate-400">
+                      {isAmharic
+                        ? "ለSuper Admin፣ Director፣ Head Office እና Supervisors ክፍት ነው"
+                        : "Available to Super Admin, Director, Head Office & Supervisors"}
+                    </p>
                   </div>
 
                   <span className="text-[10px] bg-slate-100 px-2.5 py-1 rounded text-slate-600 font-bold uppercase">

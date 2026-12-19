@@ -46,6 +46,7 @@ export const ALL_RAW_TABS: readonly string[] = [
 
 export const FORMWORK_ALLOWED_ROLES: readonly UserRole[] = [
   UserRole.SUPER_ADMIN,
+  UserRole.DIRECTOR,
   UserRole.HEAD_OFFICE,
   UserRole.WAREHOUSE_MANAGER,
   UserRole.QR_CODE_SCANNER,
@@ -168,7 +169,7 @@ export function buildRawTabPermissions(allTabs: readonly string[]): Record<UserR
       "siteStoreMovement",
     ],
     [UserRole.HEAD_OFFICE]: allTabs.filter((t) => t !== "financeErp"),
-    [UserRole.DIRECTOR]: allTabs.filter((t) => t !== "formworkManagement"),
+    [UserRole.DIRECTOR]: [...allTabs],
     [UserRole.OFFICE_AND_TECHNICAL_ENGINEERING]: [
       "dashboard",
       "taskManagement",

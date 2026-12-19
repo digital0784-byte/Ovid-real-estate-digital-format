@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Search, Plus, Check, Package, Sparkles, ChevronDown, Scan } from 'lucide-react';
-import { StoreMaterialItem } from './StoreOwnerApp';
+import type { StoreMaterialItem } from './StoreOwnerApp';
 
 export interface MaterialOption {
   id: string;

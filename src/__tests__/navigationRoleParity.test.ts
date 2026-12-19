@@ -157,7 +157,7 @@ describe("Horizontal vs Vertical Navigation Role Parity", () => {
         expect(horizontalAllowed).not.toContain("financeErp");
       }
 
-      // Formwork strictly 3 roles
+      // Formwork strictly restricted to FORMWORK_ALLOWED_ROLES (including Director & QR Code Scanner)
       if (FORMWORK_ALLOWED_ROLES.includes(role)) {
         expect(horizontalAllowed).toContain("formworkManagement");
       } else {
@@ -275,5 +275,27 @@ describe("Horizontal vs Vertical Navigation Role Parity", () => {
     expect(canAccessAttendanceSubTab(UserRole.FINANCE_MANAGER, "smart_payroll")).toBe(true);
     expect(canAccessAttendanceSubTab(UserRole.FINANCE_MANAGER, "security_rbac")).toBe(false);
     expect(canAccessAttendanceSubTab(UserRole.FINANCE_MANAGER, "biometric_enrollment")).toBe(false);
+  });
+
+  it("grants Director access to Formwork, Panel Traceability, and every non-disabled tab while keeping Finance restricted", () => {
+    const visibleTabs = getVisibleAllTabs();
+    const map = buildTabPermissions();
+
+    expect(hasTabAccess(UserRole.DIRECTOR, "formworkManagement", map)).toBe(true);
+    expect(hasTabAccess(UserRole.DIRECTOR, "panelTraceability", map)).toBe(true);
+
+    for (const tab of visibleTabs) {
+      expect(hasTabAccess(UserRole.DIRECTOR, tab, map)).toBe(true);
+    }
+
+    for (const disabledTab of TEMPORARILY_DISABLED_TABS) {
+      expect(hasTabAccess(UserRole.DIRECTOR, disabledTab, map)).toBe(false);
+    }
+
+    expect(hasTabAccess(UserRole.SITE_ENGINEER, "financeErp", map)).toBe(false);
+    expect(hasTabAccess(UserRole.SUPERVISOR, "financeErp", map)).toBe(false);
+    expect(hasTabAccess(UserRole.HR, "financeErp", map)).toBe(false);
+    expect(hasTabAccess(UserRole.HR_MANAGER, "financeErp", map)).toBe(false);
+    expect(hasTabAccess(UserRole.DIRECTOR, "financeErp", map)).toBe(true);
   });
 });

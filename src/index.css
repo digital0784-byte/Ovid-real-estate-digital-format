@@ -44,15 +44,60 @@ body {
   animation: scanLaser 2.2s ease-in-out infinite;
 }
 
+.ethiopic-font {
+  font-family: "Noto Sans Ethiopic", "Abyssinica SIL", "Nyala", "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
 @media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+    @bottom-right {
+      content: "Page " counter(page) " / " counter(pages);
+      font-size: 9pt;
+      color: #475569;
+    }
+  }
   body {
     background: white !important;
     color: black !important;
+    font-family: "Noto Sans Ethiopic", "Abyssinica SIL", "Nyala", "Inter", ui-sans-serif, system-ui, sans-serif !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .no-print {
     display: none !important;
   }
   .print-break {
     page-break-after: always;
+    break-after: page;
+  }
+  .print-page-break-before {
+    page-break-before: always;
+    break-before: page;
+  }
+  .print-table-repeating thead {
+    display: table-header-group;
+  }
+  .print-table-repeating tfoot {
+    display: table-footer-group;
+  }
+  .print-table-repeating tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  body:has(.print-report-root) > * {
+    visibility: hidden;
+  }
+  .print-report-root,
+  .print-report-root * {
+    visibility: visible !important;
+  }
+  .print-report-root {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    background: white !important;
   }
 }

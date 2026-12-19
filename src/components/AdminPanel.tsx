@@ -22,6 +22,7 @@ import {
 import { Worker, Team, UserRole } from "../types";
 import { DbService } from "../services/db";
 import { RoleChangeApprovalService } from "../services/roleChangeApprovalService";
+import { DemoDataCleanupCard } from "./DemoDataCleanupCard";
 import { db, isFirebaseReady, sanitizeForFirestore } from "../firebase";
 import { collection, doc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 
@@ -35,6 +36,8 @@ interface AdminPanelProps {
   onAddTeam: (team: Team) => void;
   isAmharic: boolean;
   t: (key: string) => string;
+  currentUserName?: string;
+  currentUserUid?: string;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -46,7 +49,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onDeleteWorker,
   onAddTeam,
   isAmharic,
-  t
+  t,
+  currentUserName,
+  currentUserUid
 }) => {
   // Add Worker Form State
   const [workerName, setWorkerName] = useState("");
@@ -790,6 +795,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Admin-Only Firestore Demo Data Cleanup */}
+      <DemoDataCleanupCard
+        currentUserRole={currentUserRole}
+        currentUserName={currentUserName}
+        currentUserUid={currentUserUid}
+        isAmharic={isAmharic}
+      />
 
     </div>
   );

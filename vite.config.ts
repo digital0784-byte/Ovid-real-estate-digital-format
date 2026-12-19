@@ -112,6 +112,41 @@ export default defineConfig(() => {
       },
       dedupe: ['react', 'react-dom'],
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('/node_modules/firebase/') || id.includes('/node_modules/@firebase/')) {
+              return 'firebase';
+            }
+            if (
+              id.includes('/node_modules/react/') ||
+              id.includes('/node_modules/react-dom/') ||
+              id.includes('/node_modules/scheduler/')
+            ) {
+              return 'react';
+            }
+            if (id.includes('/node_modules/motion/') || id.includes('/node_modules/framer-motion/')) {
+              return 'motion';
+            }
+            if (
+              id.includes('/node_modules/recharts/') ||
+              id.includes('/node_modules/victory-vendor/') ||
+              id.includes('/node_modules/d3-')
+            ) {
+              return 'charts';
+            }
+            if (id.includes('/node_modules/html5-qrcode/') || id.includes('/node_modules/qrcode/')) {
+              return 'qr';
+            }
+            if (id.includes('/node_modules/pdfjs-dist/')) {
+              return 'pdf';
+            }
+          },
+        },
+      },
+    },
     test: {
       globals: true,
       environment: 'jsdom',

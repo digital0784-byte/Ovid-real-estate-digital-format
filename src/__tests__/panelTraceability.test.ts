@@ -5,11 +5,70 @@ import { TraceablePanel } from '../types';
 describe('Panel Traceability Module & Lifecycle Unit Tests', () => {
   beforeEach(() => {
     localStorage.clear();
+    const fixtureUser = { id: 'USER-FIX', name: 'Test Fixture', role: 'Super Admin' };
+    const now = new Date().toISOString();
+    const fixturePanels: TraceablePanel[] = [
+      {
+        panelId: 'FIX-PANEL-001',
+        panelCode: 'IWP-1200-600',
+        serialNumber: 'FIX-SN-001',
+        QRCode: 'DIGITAL-ERP://PANEL/FIX-SN-001',
+        barcode: '900000000001',
+        panelType: 'Internal Wall Panel',
+        panelCategory: 'Internal Wall Panel',
+        dimensions: '1200 × 600 × 65 mm',
+        length: 1200,
+        width: 600,
+        thickness: 65,
+        condition: 'NEW',
+        status: 'AVAILABLE',
+        currentWarehouseId: 'WH-CENTRAL-01',
+        currentLocation: 'Central Warehouse A',
+        installationStatus: 'NOT_INSTALLED',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        panelId: 'FIX-PANEL-002',
+        panelCode: 'EWP-2400-600',
+        serialNumber: 'FIX-SN-002',
+        QRCode: 'DIGITAL-ERP://PANEL/FIX-SN-002',
+        barcode: '900000000002',
+        panelType: 'External Wall Panel',
+        panelCategory: 'External Wall Panel',
+        dimensions: '2400 × 600 × 65 mm',
+        length: 2400,
+        width: 600,
+        thickness: 65,
+        condition: 'GOOD',
+        status: 'AT_SITE_STORE',
+        currentWarehouseId: 'WH-CENTRAL-01',
+        currentLocation: 'Bole Heights Site Store 01',
+        installationStatus: 'NOT_INSTALLED',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+    PanelTraceabilityService.savePanels(fixturePanels);
+    PanelTraceabilityService.addDimensionOption(
+      {
+        id: 'DIM-FIX-01',
+        category: 'Internal Wall Panel',
+        name: 'Standard 1200×600',
+        length: 1200,
+        width: 600,
+        thickness: 65,
+        formatted: '1200 × 600 × 65 mm',
+        weightKg: 18.2,
+        isStandard: true,
+      },
+      fixtureUser
+    );
   });
 
-  it('loads seed panels with unique permanent identities', () => {
+  it('loads registered fixture panels with unique permanent identities', () => {
     const panels = PanelTraceabilityService.getPanels();
-    expect(panels.length).toBeGreaterThan(0);
+    expect(panels.length).toBe(2);
 
     const first = panels[0];
     expect(first.panelId).toBeDefined();

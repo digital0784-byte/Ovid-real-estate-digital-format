@@ -1,8 +1,11 @@
 import {
   AluminumFormworkPanel,
+  MasterProjectRecord,
   PanelMovementLog,
   PanelStatus,
   PanelType,
+  ProjectZone,
+  RegisteredSite,
   UserRole,
 } from "../types";
 import {
@@ -10,7 +13,7 @@ import {
   getDesignCycles,
   PanelDesignLifeSettings,
 } from "./panelLifeService";
-import { MASTER_PANEL_DATABASE, MasterPanelRecord } from "../data/panelMasterDatabase";
+import type { MasterPanelRecord } from "../data/panelMasterDatabase";
 import type { HardwareScannerTerminator } from "../hooks/useHardwareScanner";
 
 export const PENDING_PANEL_SCANS_STORAGE_KEY = "ovid_pending_panel_scans";
@@ -42,6 +45,7 @@ export interface ExtractedQrPanelSpecs {
   manufacturerName?: string;
   barcode?: string;
   qrCode?: string;
+  qrProjectName?: string; // Informational only — never used for location/filtering
   source: "json" | "master_db" | "delimited" | "code_pattern" | "incomplete";
 }
 
@@ -65,6 +69,7 @@ export interface PanelCreationInput {
   manufacturerName?: string;
   barcode?: string;
   qrCode?: string;
+  qrProjectName?: string;
   initialCycles?: number;
   currentUserName: string;
   movementNotes?: string;
@@ -72,12 +77,17 @@ export interface PanelCreationInput {
   lifeSettings: PanelDesignLifeSettings;
   preferredId?: string;
   idStrategy?: "sequential" | "unique";
+  registeredBy?: string;
+  registeredByUid?: string;
+  syncStatus?: "synced" | "pending" | "failed";
 }
 
 export interface PendingPanelScanItem {
   panel: AluminumFormworkPanel;
   log: PanelMovementLog;
   queuedAt: string;
+  status?: "pending" | "failed";
+  error?: string;
 }
 
 export interface HardwareScannerConfig {
@@ -182,31 +192,23 @@ const CODE_PREFIX_SPECS: Record<string, { type: PanelType; category: string }> =
   EP: { type: PanelType.SPECIAL, category: "Edge Panels" },
 };
 
-const MASTER_BY_ID = new Map<string, MasterPanelRecord>();
-const MASTER_BY_SERIAL = new Map<string, MasterPanelRecord>();
-const MASTER_BY_BARCODE = new Map<string, MasterPanelRecord>();
-const MASTER_BY_CODE = new Map<string, MasterPanelRecord>();
-
-for (const rec of MASTER_PANEL_DATABASE) {
-  MASTER_BY_ID.set(rec.panelId.toUpperCase(), rec);
-  MASTER_BY_SERIAL.set(rec.serialNumber.toUpperCase(), rec);
-  MASTER_BY_BARCODE.set(rec.barcode.toUpperCase(), rec);
-  MASTER_BY_CODE.set(rec.panelCode.toUpperCase(), rec);
-}
-
-function lookupMasterRecord(token: string): MasterPanelRecord | undefined {
+function lookupMasterRecord(
+  token: string,
+  records: MasterPanelRecord[] = []
+): MasterPanelRecord | undefined {
+  if (!records.length) return undefined;
   const clean = String(token || "").trim();
   if (!clean) return undefined;
 
-  // Handle QR URL format like https://erp.construction.local/qr/panel/AFP-MST-0001
   const urlMatch = clean.match(/\/qr\/panel\/([A-Za-z0-9_-]+)/i);
   const candidate = (urlMatch ? urlMatch[1] : clean).trim().toUpperCase();
 
-  return (
-    MASTER_BY_ID.get(candidate) ||
-    MASTER_BY_SERIAL.get(candidate) ||
-    MASTER_BY_BARCODE.get(candidate) ||
-    MASTER_BY_CODE.get(candidate)
+  return records.find(
+    (rec) =>
+      String(rec.panelId || "").toUpperCase() === candidate ||
+      String(rec.serialNumber || "").toUpperCase() === candidate ||
+      String(rec.barcode || "").toUpperCase() === candidate ||
+      String(rec.panelCode || "").toUpperCase() === candidate
   );
 }
 
@@ -251,7 +253,8 @@ function parseDelimitedKeyValues(trimmed: string): Record<string, string> | null
  * and optional idCandidate. Supports both JSON payloads and plain text.
  */
 export function normalizeScannedPanelCode(
-  rawText: string
+  rawText: string,
+  existingMasterRecords: MasterPanelRecord[] = []
 ): NormalizedScannedPanelCode {
   const trimmed = String(rawText || "").trim();
   if (!trimmed) {
@@ -297,7 +300,7 @@ export function normalizeScannedPanelCode(
   const urlMatch = trimmed.match(/\/qr\/panel\/([A-Za-z0-9_-]+)/i);
   if (urlMatch) {
     const extractedId = urlMatch[1].toUpperCase();
-    const master = lookupMasterRecord(extractedId);
+    const master = lookupMasterRecord(extractedId, existingMasterRecords);
     return {
       raw: trimmed,
       serialNumber: (master?.serialNumber || extractedId).toUpperCase(),
@@ -321,8 +324,11 @@ export function normalizeScannedPanelCode(
  * or structured panel code pattern). Rejects QR codes lacking panel metadata
  * so operators never have to fill panel type or panel name manually.
  */
-export function extractPanelSpecsFromQr(rawText: string): ExtractedQrPanelSpecs {
-  const normalized = normalizeScannedPanelCode(rawText);
+export function extractPanelSpecsFromQr(
+  rawText: string,
+  existingMasterRecords: MasterPanelRecord[] = []
+): ExtractedQrPanelSpecs {
+  const normalized = normalizeScannedPanelCode(rawText, existingMasterRecords);
   if (!normalized.serialNumber) {
     return {
       valid: false,
@@ -335,10 +341,10 @@ export function extractPanelSpecsFromQr(rawText: string): ExtractedQrPanelSpecs 
 
   const parsed = normalized.parsed;
   const masterMatch =
-    lookupMasterRecord(normalized.raw) ||
-    lookupMasterRecord(normalized.idCandidate) ||
-    lookupMasterRecord(normalized.serialNumber) ||
-    (parsed?.panelCode ? lookupMasterRecord(String(parsed.panelCode)) : undefined);
+    lookupMasterRecord(normalized.raw, existingMasterRecords) ||
+    lookupMasterRecord(normalized.idCandidate, existingMasterRecords) ||
+    lookupMasterRecord(normalized.serialNumber, existingMasterRecords) ||
+    (parsed?.panelCode ? lookupMasterRecord(String(parsed.panelCode), existingMasterRecords) : undefined);
 
   // 1. JSON or Delimited QR payload containing panel fields
   if (parsed) {
@@ -388,6 +394,18 @@ export function extractPanelSpecsFromQr(rawText: string): ExtractedQrPanelSpecs 
       (resolvedType && rawSize ? `${resolvedType} (${rawSize})` : "") ||
       (rawCategory && rawSize ? `${rawCategory} ${rawSize}` : "");
 
+    const rawQrProject = String(
+      parsed.projectName ??
+        parsed.projectname ??
+        parsed.project ??
+        parsed.site ??
+        parsed.sitename ??
+        parsed.siteName ??
+        parsed.location ??
+        parsed.allocatedSite ??
+        ""
+    ).trim();
+
     if (resolvedType && panelName) {
       return {
         valid: true,
@@ -401,7 +419,8 @@ export function extractPanelSpecsFromQr(rawText: string): ExtractedQrPanelSpecs 
         weight: parsedWeight > 0 ? parsedWeight : undefined,
         surfaceArea: parsedArea > 0 ? Number(parsedArea.toFixed(4)) : undefined,
         bundleNumber: String(parsed.bundleNumber ?? parsed.bundlenumber ?? parsed.bundle ?? "").trim() || undefined,
-        floor: Number.isFinite(Number(parsed.floor)) && Number(parsed.floor) > 0 ? Number(parsed.floor) : undefined,
+        // Intentionally ignore QR project/site/location/building/zone/floor — session selection wins.
+        qrProjectName: rawQrProject || undefined,
         manufacturerName: String(parsed.manufacturerName ?? parsed.manufacturer ?? masterMatch?.manufacturer ?? "").trim() || undefined,
         barcode: String(parsed.barcode ?? masterMatch?.barcode ?? "").trim() || undefined,
         qrCode: normalized.raw,
@@ -595,9 +614,12 @@ export function buildPanelAndMovementLog(input: PanelCreationInput): {
     input.serialNumber,
     input.idStrategy || "sequential"
   );
-  const location = input.location?.trim() || "Digital Bole Heights";
-  const zone = input.zone?.trim() || "Zone A";
-  const building = input.building?.trim() || "Block A";
+  const location = String(input.location || "").trim();
+  if (!location) {
+    throw new Error("A registered project must be selected before creating a panel.");
+  }
+  const zone = String(input.zone || "").trim() || "Zone A";
+  const building = String(input.building || "").trim() || "Block 1";
   const sizeStr = input.size?.trim() || "1200x600 mm";
   const panelName = input.panelName?.trim() || `${panelType} (${sizeStr})`;
 
@@ -627,6 +649,10 @@ export function buildPanelAndMovementLog(input: PanelCreationInput): {
     ...(input.manufacturerName ? { manufacturerName: input.manufacturerName } : {}),
     ...(input.barcode ? { barcode: input.barcode } : {}),
     ...(input.qrCode ? { qrCode: input.qrCode } : {}),
+    ...(input.qrProjectName?.trim() ? { qrProjectName: input.qrProjectName.trim() } : {}),
+    registeredBy: input.registeredBy || input.currentUserName || "System User",
+    ...(input.registeredByUid ? { registeredByUid: input.registeredByUid } : {}),
+    ...(input.syncStatus ? { syncStatus: input.syncStatus } : {}),
     photo:
       input.photo ||
       "https://images.unsplash.com/photo-1590069261209-f8e9b8642343?w=400",
@@ -645,6 +671,188 @@ export function buildPanelAndMovementLog(input: PanelCreationInput): {
   };
 
   return { panel, log };
+}
+
+export interface ProjectScanOption {
+  name: string;
+  buildings: string[];
+  zonesByBuilding: Record<string, Array<{ label: string; zone: string; floor: number }>>;
+}
+
+function zoneLetter(index: number): string {
+  return String.fromCharCode(65 + (index % 26));
+}
+
+/**
+ * Derives dropdown options for Project -> Building -> Zone/Floor strictly from
+ * registered master data (registeredSites + masterProjects + projectZones).
+ */
+export function deriveProjectScanOptions(
+  registeredSites: RegisteredSite[] = [],
+  masterProjects: MasterProjectRecord[] = [],
+  projectZones: ProjectZone[] = []
+): ProjectScanOption[] {
+  const byProject = new Map<string, ProjectScanOption>();
+
+  const ensureProject = (rawName: string): ProjectScanOption | null => {
+    const name = String(rawName || "").trim();
+    if (!name) return null;
+    const key = name.toLowerCase();
+    let entry = byProject.get(key);
+    if (!entry) {
+      entry = { name, buildings: [], zonesByBuilding: {} };
+      byProject.set(key, entry);
+    }
+    return entry;
+  };
+
+  const addBuildingZone = (
+    entry: ProjectScanOption,
+    buildingName: string,
+    zoneLabel: string,
+    zoneName: string,
+    floor: number
+  ) => {
+    const b = String(buildingName || "").trim();
+    const zLabel = String(zoneLabel || "").trim();
+    const zName = String(zoneName || "").trim();
+    if (!b || !zName) return;
+    if (!entry.buildings.includes(b)) {
+      entry.buildings.push(b);
+    }
+    if (!entry.zonesByBuilding[b]) {
+      entry.zonesByBuilding[b] = [];
+    }
+    if (!entry.zonesByBuilding[b].some((item) => item.label === zLabel)) {
+      entry.zonesByBuilding[b].push({ label: zLabel, zone: zName, floor });
+    }
+  };
+
+  for (const site of registeredSites) {
+    const entry = ensureProject(site.projectName);
+    if (!entry) continue;
+    const bCount = Math.max(0, Math.min(20, Math.floor(Number(site.buildingsCount) || 0)));
+    const fCount = Math.max(0, Math.min(30, Math.floor(Number(site.floorsCount) || 0)));
+    const zCount = Math.max(0, Math.min(10, Math.floor(Number(site.zonesPerFloor) || 0)));
+
+    if (bCount > 0) {
+      for (let bIdx = 1; bIdx <= bCount; bIdx += 1) {
+        const bName = `Block ${String.fromCharCode(64 + ((bIdx - 1) % 26) + 1)}${bIdx > 26 ? bIdx : ""}`;
+        const floors = fCount > 0 ? fCount : 1;
+        const zonesPerFl = zCount > 0 ? zCount : 1;
+        for (let fl = 1; fl <= floors; fl += 1) {
+          for (let z = 0; z < zonesPerFl; z += 1) {
+            const zName = `Zone ${zoneLetter(z)}`;
+            addBuildingZone(entry, bName, `Floor ${fl} · ${zName}`, zName, fl);
+          }
+        }
+      }
+    }
+  }
+
+  for (const mp of masterProjects) {
+    ensureProject(mp.name);
+  }
+
+  // Merge matching real ProjectZone records into their project (or into any single/matching project)
+  for (const pz of projectZones) {
+    const bLabel = String(pz.building || pz.block || pz.tower || "").trim();
+    const zName = String(pz.zone || "").trim();
+    const fl = Number(pz.floor) || 1;
+    if (!bLabel || !zName) continue;
+
+    for (const entry of byProject.values()) {
+      const pLower = entry.name.toLowerCase();
+      const bLower = bLabel.toLowerCase();
+      if (bLower.includes(pLower) || pLower.includes(bLower) || byProject.size === 1) {
+        addBuildingZone(entry, bLabel, `Floor ${fl} · ${zName}`, zName, fl);
+      } else if (entry.buildings.length === 0) {
+        // Offer registered project zones when the master project has no explicit buildingsCount yet
+        addBuildingZone(entry, bLabel, `Floor ${fl} · ${zName}`, zName, fl);
+      }
+    }
+  }
+
+  return Array.from(byProject.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function evaluateQrProjectMismatch(
+  qrProjectName: string | undefined,
+  selectedProject: string
+): { mismatched: boolean; qrProjectName?: string; selectedProject: string } {
+  const qr = String(qrProjectName || "").trim();
+  const sel = String(selectedProject || "").trim();
+  if (!qr || !sel) {
+    return { mismatched: false, qrProjectName: qr || undefined, selectedProject: sel };
+  }
+  return {
+    mismatched: qr.toLowerCase() !== sel.toLowerCase(),
+    qrProjectName: qr,
+    selectedProject: sel,
+  };
+}
+
+export function classifyScannedDuplicate(
+  existing: AluminumFormworkPanel | undefined,
+  selectedProject: string
+): "none" | "same_project" | "other_project" {
+  if (!existing) return "none";
+  const existingLoc = String(existing.location || "").trim().toLowerCase();
+  const selectedLoc = String(selectedProject || "").trim().toLowerCase();
+  if (existingLoc && selectedLoc && existingLoc === selectedLoc) {
+    return "same_project";
+  }
+  return "other_project";
+}
+
+/**
+ * Re-assigns an existing panel to a newly selected project/building/zone/floor
+ * while preserving id, serialNumber, casting cycles, and remaining life.
+ */
+export function buildPanelReassignment(
+  existing: AluminumFormworkPanel,
+  target: {
+    location: string;
+    building: string;
+    zone: string;
+    floor?: number;
+    qrProjectName?: string;
+  },
+  movedBy: string
+): { updatedPanel: AluminumFormworkPanel; log: PanelMovementLog } {
+  const nowIso = new Date().toISOString();
+  const nextLocation = String(target.location || "").trim();
+  if (!nextLocation) {
+    throw new Error("A registered project must be selected to re-assign a panel.");
+  }
+  const nextBuilding = String(target.building || "").trim();
+  const nextZone = String(target.zone || "").trim();
+  const nextFloor = Number.isFinite(Number(target.floor)) && Number(target.floor) > 0
+    ? Number(target.floor)
+    : existing.floor || 1;
+
+  const updatedPanel: AluminumFormworkPanel = {
+    ...existing,
+    location: nextLocation,
+    building: nextBuilding || existing.building,
+    zone: nextZone || existing.zone,
+    floor: nextFloor,
+    ...(target.qrProjectName?.trim() ? { qrProjectName: target.qrProjectName.trim() } : {}),
+  };
+
+  const log: PanelMovementLog = {
+    id: `PMV-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    panelId: existing.id,
+    fromLocation: existing.location || "Unassigned",
+    fromZone: [existing.building, existing.zone].filter(Boolean).join(" / ") || "—",
+    toLocation: nextLocation,
+    toZone: [nextBuilding, nextZone].filter(Boolean).join(" / ") || "—",
+    timestamp: nowIso,
+    movedBy: movedBy || "System User",
+    notes: "re-assigned by scan",
+  };
+
+  return { updatedPanel, log };
 }
 
 export function loadPendingPanelScans(): PendingPanelScanItem[] {

@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { Worker, Team, AttendanceRecord, UserRole, RegisteredSite } from "../types";
 import { DbService } from "../services/db";
+import { canRegisterProject } from "../services/projectRegistrationService";
 
 // Types matching specification
 export interface Project {
@@ -419,9 +420,10 @@ export const ProjectDocumentManager: React.FC<ProjectDocumentManagerProps> = ({
   const [navProgress, setNavProgress] = useState<number>(0);
 
   // --- PERMISSIONS CHECKS ---
-  const canRegisterAndEdit = currentUserRole === UserRole.HEAD_OFFICE;
+  const canRegisterAndEdit = canRegisterProject(currentUserRole);
   const canRegisterZone = currentUserRole === UserRole.HEAD_OFFICE ||
                           currentUserRole === UserRole.SUPER_ADMIN ||
+                          currentUserRole === UserRole.DIRECTOR ||
                           currentUserRole === UserRole.SECTION_HEAD ||
                           currentUserRole === UserRole.TEAM_LEADER ||
                           currentUserRole === UserRole.SUPERVISOR ||

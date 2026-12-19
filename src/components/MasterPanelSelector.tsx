@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import {
-  MASTER_PANEL_DATABASE,
   MASTER_CATEGORIES,
   MASTER_WIDTHS,
   MASTER_HEIGHTS,
@@ -60,6 +59,7 @@ interface MasterPanelSelectorProps {
   currentUserRole?: string;
   currentUserName?: string;
   showAdminAddOption?: boolean;
+  existingRecords?: MasterPanelRecord[];
 }
 
 export const MasterPanelSelector: React.FC<MasterPanelSelectorProps> = ({
@@ -70,6 +70,7 @@ export const MasterPanelSelector: React.FC<MasterPanelSelectorProps> = ({
   currentUserRole = "Head Office",
   currentUserName = "System Admin",
   showAdminAddOption = true,
+  existingRecords = [],
 }) => {
   // 4-Step state
   const [selectedCategory, setSelectedCategory] = useState<string>("Internal Wall Panels");
@@ -113,14 +114,19 @@ export const MasterPanelSelector: React.FC<MasterPanelSelectorProps> = ({
   // Dynamic custom panels added in current session
   const [customPanels, setCustomPanels] = useState<MasterPanelRecord[]>([]);
 
-  // Combined Master Database
+  // Combined Master Database (real company records + custom entries added in this session)
   const combinedDatabase = useMemo(() => {
-    return [...MASTER_PANEL_DATABASE, ...customPanels];
-  }, [customPanels]);
+    return [...existingRecords, ...customPanels];
+  }, [existingRecords, customPanels]);
 
   // Step 1: Categories list (Sorted)
   const availableCategories = useMemo(() => {
-    const cats = Array.from(new Set(combinedDatabase.map((p) => p.category)));
+    const cats = Array.from(
+      new Set([
+        ...MASTER_CATEGORIES,
+        ...combinedDatabase.map((p) => p.category).filter(Boolean),
+      ])
+    );
     return cats
       .filter((c) => String(c).toLowerCase().includes(categorySearch.toLowerCase()))
       .sort();
@@ -171,13 +177,36 @@ export const MasterPanelSelector: React.FC<MasterPanelSelectorProps> = ({
       match = combinedDatabase.find((p) => p.category === selectedCategory);
     }
 
-    if (!match) {
-      match = combinedDatabase[0];
-    }
+    const fallbackRecord: MasterPanelRecord = {
+      panelId: "",
+      panelCode: "",
+      panelName: "",
+      category: selectedCategory,
+      panelType: selectedPanelType || "Standard Panel",
+      description: "",
+      widthMm: selectedWidth || 600,
+      heightMm: selectedHeight || 2400,
+      thicknessMm: 65,
+      areaM2: 0,
+      weightKg: 0,
+      material: "Aluminum Alloy 6061-T6",
+      surfaceFinish: "Mill Finish",
+      compatibleAccessories: "",
+      bundleQuantity: 20,
+      bundleWeightKg: 0,
+      barcode: "",
+      qrCode: "",
+      serialNumber: "",
+      status: "Available",
+      manufacturer: "",
+      notes: "",
+    };
+
+    const resolvedMatch = match || fallbackRecord;
 
     // Dynamic calculated values
-    const width = selectedWidth || match.widthMm;
-    const height = selectedHeight || match.heightMm;
+    const width = selectedWidth || resolvedMatch.widthMm || 600;
+    const height = selectedHeight || resolvedMatch.heightMm || 2400;
     const areaM2 = parseFloat(((width * height) / 1000000).toFixed(4));
     const weightKg = parseFloat(Math.max(1.2, areaM2 * 19.8).toFixed(2));
     
@@ -187,11 +216,11 @@ export const MasterPanelSelector: React.FC<MasterPanelSelectorProps> = ({
     else if (areaM2 < 1.0) bundleQty = 20;
     else bundleQty = 12;
 
-    const prefix = selectedCategory === "Internal Wall Panels" ? "IWP" : selectedCategory === "External Wall Panels" ? "EWP" : selectedCategory.includes("Stair") ? "ST" : match.panelCode ? match.panelCode.split("-")[0] : "AP";
+    const prefix = selectedCategory === "Internal Wall Panels" ? "IWP" : selectedCategory === "External Wall Panels" ? "EWP" : selectedCategory.includes("Stair") ? "ST" : resolvedMatch.panelCode ? resolvedMatch.panelCode.split("-")[0] : "AP";
     const calculatedCode = `${prefix}-${width}x${height}`;
     const calculatedName = `${selectedCategory.replace(" Panels", "")} Panel ${width}x${height} mm`;
 
-    let desc = match.description || `Standard ${selectedCategory} formwork panel ${width}x${height} mm`;
+    let desc = resolvedMatch.description || `Standard ${selectedCategory} formwork panel ${width}x${height} mm`;
     if (selectedCategory === "Internal Wall Panels") {
       desc = `Internal wall formwork panel ${width}x${height} mm (${selectedPanelType}) for interior partition walls, corridors, and shear core concrete structures.`;
     } else if (selectedCategory === "External Wall Panels") {
@@ -201,9 +230,9 @@ export const MasterPanelSelector: React.FC<MasterPanelSelectorProps> = ({
     }
 
     return {
-      ...match,
-      panelId: match.panelId || `AFP-${prefix}-${width}x${height}`,
-      panelType: selectedPanelType || match.panelType || "Standard Panel",
+      ...resolvedMatch,
+      panelId: resolvedMatch.panelId || `AFP-${prefix}-${width}x${height}`,
+      panelType: selectedPanelType || resolvedMatch.panelType || "Standard Panel",
       description: desc,
       widthMm: width,
       heightMm: height,

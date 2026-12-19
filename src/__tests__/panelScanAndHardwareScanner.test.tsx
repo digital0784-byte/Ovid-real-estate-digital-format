@@ -176,10 +176,43 @@ describe('panelScanRegistrationService', () => {
     });
 
     it('extracts specs automatically from Master Panel QR URL, delimited text, and structured panel codes', () => {
-      const masterSpecs = extractPanelSpecsFromQr('https://erp.construction.local/qr/panel/AFP-MST-0001');
+      const fixtureMaster = [
+        {
+          panelId: 'AFP-MST-0001',
+          panelCode: 'WP-600x2400',
+          panelName: 'Standard Wall Panel 600x2400 mm',
+          panelType: 'Wall Panel',
+          category: 'Wall Panel',
+          description: 'Fixture wall panel for QR lookup test',
+          manufacturer: 'Test Mfr',
+          widthMm: 600,
+          heightMm: 2400,
+          thicknessMm: 65,
+          areaM2: 1.44,
+          weightKg: 28.5,
+          material: 'Aluminum Alloy 6061-T6',
+          surfaceFinish: 'Mill Finish',
+          compatibleAccessories: 'Pins, Wedges',
+          bundleQuantity: 10,
+          bundleWeightKg: 285,
+          barcode: '890123000001',
+          serialNumber: 'SN-FIX-0001',
+          status: 'Active',
+          notes: '',
+          qrCode: 'https://erp.construction.local/qr/panel/AFP-MST-0001',
+        },
+      ];
+
+      const withoutFixture = extractPanelSpecsFromQr('https://erp.construction.local/qr/panel/AFP-MST-0001');
+      expect(withoutFixture.valid).toBe(false);
+
+      const masterSpecs = extractPanelSpecsFromQr(
+        'https://erp.construction.local/qr/panel/AFP-MST-0001',
+        fixtureMaster
+      );
       expect(masterSpecs.valid).toBe(true);
       expect(masterSpecs.preferredId).toBe('AFP-MST-0001');
-      expect(masterSpecs.panelName).toBeTruthy();
+      expect(masterSpecs.panelName).toBe('Standard Wall Panel 600x2400 mm');
       expect(masterSpecs.type).toBe(PanelType.WALL);
       expect(masterSpecs.source).toBe('master_db');
 

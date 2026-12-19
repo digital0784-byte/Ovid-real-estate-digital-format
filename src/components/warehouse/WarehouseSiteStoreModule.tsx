@@ -17,6 +17,7 @@ import {
   PackagePlus,
   QrCode,
   RotateCcw,
+  ScanLine,
   Send,
   Settings,
   Shield,
@@ -57,6 +58,11 @@ import { ReturnsAndQuarantineView } from "./ReturnsAndQuarantineView";
 import { TransportAndGatePassView } from "./TransportAndGatePassView";
 import { WarehouseReportsLedgerAuditView } from "./WarehouseReportsLedgerAuditView";
 import { StoreOwnerApp } from "../StoreOwnerApp";
+import { MaterialScanRegisterModal } from "./MaterialScanRegisterModal";
+import {
+  canScanRegisterMaterials,
+  loadPendingMaterialScans,
+} from "../../services/materialScanRegisterService";
 
 const HUB_SECTION_ICONS: Record<WarehouseHubSectionId, React.ComponentType<any>> = {
   overview: BarChart3,
@@ -180,6 +186,18 @@ export function WarehouseSiteStoreModule({
   });
   const [feedback, setFeedback] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null);
   const [printPreview, setPrintPreview] = useState<{ title: string; html: string } | null>(null);
+  const [showMaterialScanModal, setShowMaterialScanModal] = useState<boolean>(false);
+  const [pendingMaterialCount, setPendingMaterialCount] = useState<number>(
+    () => loadPendingMaterialScans().length
+  );
+  const canScanMaterials = useMemo(
+    () => canScanRegisterMaterials(currentUserRole),
+    [currentUserRole]
+  );
+  const isMaterialScanArea =
+    activeSection === "master_data_facilities" ||
+    activeSection === "catalog_governance" ||
+    activeSection === "grv_invoices";
 
   useEffect(() => {
     if (initialSection && canViewWarehouseHubSection(currentUserRole, initialSection)) {
@@ -404,6 +422,52 @@ export function WarehouseSiteStoreModule({
 
       <ActionFeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
+      {/* Quick Scan & Register Material Bar (visible in Master Data, Catalog Governance & GRV areas) */}
+      {canScanMaterials && isMaterialScanArea && (
+        <div className="bg-emerald-950/80 border border-emerald-700/60 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-emerald-100">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
+              <ScanLine size={16} />
+            </div>
+            <div>
+              <div className="text-xs font-extrabold text-white">
+                {tr(
+                  effectiveAmharic,
+                  "Material Master Barcode / QR Intake",
+                  "የእቃዎች ማስተር ባርኮድ / QR መመዝገቢያ"
+                )}
+              </div>
+              <div className="text-[11px] text-emerald-200/80">
+                {tr(
+                  effectiveAmharic,
+                  "Scan new items directly into the material master database or add stock to existing items.",
+                  "አዲስ እቃዎችን በቀጥታ ወደ ማስተር ዳታቤዝ ይመዝግቡ ወይም ወደ ነባር እቃ ክምችት ይጨምሩ።"
+                )}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMaterialScanModal(true)}
+            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <ScanLine size={14} />
+            <span>
+              {tr(
+                effectiveAmharic,
+                "Scan & Register Material",
+                "እቃ ስካን አድርገህ መዝግብ"
+              )}
+            </span>
+            {pendingMaterialCount > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black">
+                {pendingMaterialCount}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
       {/* Active Workspace View */}
       <div>
         {activeSection === "overview" && canViewWarehouseHubSection(currentUserRole, "overview") && (
@@ -558,6 +622,30 @@ export function WarehouseSiteStoreModule({
           html={printPreview.html}
           isAmharic={effectiveAmharic}
           onClose={() => setPrintPreview(null)}
+        />
+      )}
+
+      {canScanMaterials && (
+        <MaterialScanRegisterModal
+          isOpen={showMaterialScanModal}
+          onClose={() => {
+            setShowMaterialScanModal(false);
+            setPendingMaterialCount(loadPendingMaterialScans().length);
+          }}
+          isAmharic={effectiveAmharic}
+          actor={{
+            uid: actor.uid,
+            name: actor.name,
+            role: String(currentUserRole),
+          }}
+          warehouses={snapshot.warehouses}
+          suppliers={snapshot.erpSuppliers}
+          onOpenPrint={(title, html) => setPrintPreview({ title, html })}
+          onMaterialChanged={() => {
+            setPendingMaterialCount(loadPendingMaterialScans().length);
+            onLogAction?.("MATERIAL_SCAN_REGISTER", "Registered or restocked material via QR/barcode scanner");
+          }}
+          onFeedback={showFeedback}
         />
       )}
     </div>

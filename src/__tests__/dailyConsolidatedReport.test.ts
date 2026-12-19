@@ -4,7 +4,62 @@ import {
   computeMaterialClosingStock,
   reconcileDailyConsolidatedReport,
 } from "../services/dailyConsolidatedReportService";
-import { initialDailyConsolidatedReports } from "../data/storeOwnerData";
+import type { DailyConsolidatedReport } from "../components/StoreOwnerApp";
+
+const baseReportFixture: DailyConsolidatedReport = {
+  id: "DCR-FIXTURE-01",
+  date: "2026-12-16",
+  siteName: "Bole Heights Phase I",
+  projectName: "Bole Heights",
+  siteStoreOwner: "Storekeeper",
+  totalRequisitions: 2,
+  totalReturns: 1,
+  totalItemsIssued: 400,
+  totalItemsReturned: 382,
+  totalItemsLost: 13,
+  totalItemsDamaged: 5,
+  totalLossValueETB: 0,
+  totalDamageValueETB: 0,
+  sentToWarehouseAt: "2026-12-16 18:00",
+  sentToHeadOfficeAt: "2026-12-16 18:05",
+  syncStatus: "Auto-Synced to HQ & Warehouse",
+  blockSummaries: [],
+  materialSummaries: [
+    {
+      materialName: "Pins (ፒን 16mm)",
+      openingStock: 500,
+      received: 200,
+      issued: 150,
+      returned: 142,
+      lost: 5,
+      damaged: 3,
+      closingStock: 692,
+      unit: "Pcs",
+    },
+    {
+      materialName: "Wedges (ዌጅ Standard)",
+      openingStock: 800,
+      received: 300,
+      issued: 250,
+      returned: 240,
+      lost: 8,
+      damaged: 2,
+      closingStock: 1090,
+      unit: "Pcs",
+    },
+    {
+      materialName: "Dangote OPC 42.5N Cement",
+      openingStock: 1000,
+      received: 100,
+      issued: 50,
+      returned: 0,
+      lost: 0,
+      damaged: 0,
+      closingStock: 1050,
+      unit: "Bags",
+    },
+  ],
+};
 
 describe("dailyConsolidatedReportService", () => {
   it("computes closing stock as Opening + Received - Issued + Returned", () => {
@@ -29,7 +84,7 @@ describe("dailyConsolidatedReportService", () => {
 
   it("reconciles stale report closingStock and summary totals accurately", () => {
     const stale = {
-      ...initialDailyConsolidatedReports[0],
+      ...baseReportFixture,
       totalItemsIssued: 1450,
       totalItemsReturned: 1395,
       totalItemsLost: 35,
@@ -71,7 +126,7 @@ describe("dailyConsolidatedReportService", () => {
 
   it("builds live daily reports from real store movements while keeping math consistent", () => {
     const reports = buildDailyConsolidatedReports({
-      existingReports: initialDailyConsolidatedReports,
+      existingReports: [baseReportFixture],
       storeItems: [
         {
           id: "MAT-001",

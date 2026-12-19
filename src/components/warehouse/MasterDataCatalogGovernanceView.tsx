@@ -33,7 +33,7 @@ import {
   RegisteredSite,
   PanelCategoryType
 } from "../../types";
-import { MasterDataService, INITIAL_PANEL_CATALOG } from "../../services/masterDataService";
+import { MasterDataService } from "../../services/masterDataService";
 import { SearchableSmartDropdown, DropdownOption } from "../common/SearchableSmartDropdown";
 
 import { canPerformWarehouseModuleAction } from "../../services/warehouseStoreRbac";

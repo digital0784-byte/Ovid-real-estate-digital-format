@@ -120,7 +120,7 @@ import {
   INITIAL_SEED_MOVEMENTS,
   DEFAULT_DIMENSION_LIBRARY
 } from "../data/panelTraceabilitySeed";
-import {
+import type {
   StoreMaterialItem,
   MaterialReceivingReport,
   MaterialIssueRecord,
@@ -199,12 +199,24 @@ export function capOfflineCacheList<T>(
   return list.length > maxItems ? list.slice(0, maxItems) : list;
 }
 
+export interface WriteResult {
+  synced: boolean;
+  queued: boolean;
+  error?: string;
+  errorCode?: string;
+}
+
 export interface FormworkPanelPageQuery {
   pageSize?: number;
   cursor?: QueryDocumentSnapshot<DocumentData> | null;
   typeFilter?: string;
   statusFilter?: string;
   locationFilter?: string;
+  buildingFilter?: string;
+  zoneFilter?: string;
+  manufacturerFilter?: string;
+  registeredByUidFilter?: string;
+  registeredByNameFilter?: string;
   searchQuery?: string;
 }
 
@@ -424,7 +436,7 @@ async function fetchCollection<T extends { id: string }>(collectionName: string,
   return offlineEngine.getCache<T>(collectionName, defaultData);
 }
 
-async function writeDocument<T extends { id: string }>(collectionName: string, item: T, defaultData: T[]): Promise<void> {
+async function writeDocument<T extends { id: string }>(collectionName: string, item: T, defaultData: T[]): Promise<WriteResult> {
   const normalizedInput: any = { ...item };
   if (collectionName === "formworkPanels") {
     if (!normalizedInput.createdAt) {
@@ -454,21 +466,35 @@ async function writeDocument<T extends { id: string }>(collectionName: string, i
       };
       await setDoc(doc(db, collectionName, sanitizedItem.id), syncPayload, { merge: true });
       console.log(`[DbService] Successfully saved document "${sanitizedItem.id}" to Firestore collection "${collectionName}".`);
+      return { synced: true, queued: false };
     } catch (err: any) {
+      const errorCode = String(err?.code || "");
+      const errorMessage = String(err?.message || "Failed to write to database");
       const isPermissionDenied = 
-        err?.code === "permission-denied" || 
-        String(err?.message || "").includes("PERMISSION_DENIED");
+        errorCode === "permission-denied" || 
+        errorMessage.includes("PERMISSION_DENIED");
       
       if (isPermissionDenied) {
         console.warn(`[DbService] Write rejected by Firestore security rules for "${collectionName}/${sanitizedItem.id}" (insufficient role permissions). Not queuing in outbox.`);
+        return {
+          synced: false,
+          queued: false,
+          errorCode: errorCode || "permission-denied",
+          error: errorMessage,
+        };
       } else {
         console.warn(`Firestore primary write failed for "${collectionName}/${sanitizedItem.id}". Enqueueing in durable outbox:`, err);
         offlineEngine.queueOutbox("set", collectionName, sanitizedItem.id, itemWithTimestamp);
-        // Also register into durable queue for exponential backoff and status tracking
         try {
           const { offlineSyncService } = await import("./offlineSyncService");
           offlineSyncService.enqueue(collectionName, "set", itemWithTimestamp);
         } catch {}
+        return {
+          synced: false,
+          queued: true,
+          errorCode: errorCode || undefined,
+          error: errorMessage,
+        };
       }
     }
   } else {
@@ -477,6 +503,11 @@ async function writeDocument<T extends { id: string }>(collectionName: string, i
       const { offlineSyncService } = await import("./offlineSyncService");
       offlineSyncService.enqueue(collectionName, "set", itemWithTimestamp);
     } catch {}
+    return {
+      synced: false,
+      queued: true,
+      error: "Offline — queued for sync when connected",
+    };
   }
 }
 
@@ -1063,9 +1094,14 @@ export const DbService = {
   ): Promise<FormworkPanelPageResult> {
     const pageSize = Math.max(10, Math.min(200, Math.floor(options.pageSize || 50)));
     const searchRaw = String(options.searchQuery || "").trim();
-    const typeFilter = options.typeFilter && options.typeFilter !== "All" ? options.typeFilter : undefined;
-    const statusFilter = options.statusFilter && options.statusFilter !== "All" ? options.statusFilter : undefined;
-    const locationFilter = options.locationFilter && options.locationFilter !== "All" ? options.locationFilter : undefined;
+    const typeFilter = options.typeFilter && options.typeFilter !== "All" && options.typeFilter !== "ALL" ? options.typeFilter : undefined;
+    const statusFilter = options.statusFilter && options.statusFilter !== "All" && options.statusFilter !== "ALL" ? options.statusFilter : undefined;
+    const locationFilter = options.locationFilter && options.locationFilter !== "All" && options.locationFilter !== "ALL" ? options.locationFilter : undefined;
+    const buildingFilter = options.buildingFilter && options.buildingFilter !== "All" && options.buildingFilter !== "ALL" ? options.buildingFilter : undefined;
+    const zoneFilter = options.zoneFilter && options.zoneFilter !== "All" && options.zoneFilter !== "ALL" ? options.zoneFilter : undefined;
+    const manufacturerFilter = options.manufacturerFilter && options.manufacturerFilter !== "All" && options.manufacturerFilter !== "ALL" ? options.manufacturerFilter : undefined;
+    const registeredByUidFilter = options.registeredByUidFilter ? options.registeredByUidFilter.trim() : undefined;
+    const registeredByNameFilter = options.registeredByNameFilter ? options.registeredByNameFilter.trim().toLowerCase() : undefined;
 
     const filterLocally = (list: AluminumFormworkPanel[]) => {
       const q = searchRaw.toLowerCase();
@@ -1074,13 +1110,34 @@ export const DbService = {
           !q ||
           String(panel.id || "").toLowerCase().includes(q) ||
           String(panel.serialNumber || "").toLowerCase().includes(q) ||
+          String(panel.panelName || "").toLowerCase().includes(q) ||
+          String(panel.panelCode || "").toLowerCase().includes(q) ||
           String(panel.bundleNumber || "").toLowerCase().includes(q) ||
+          String(panel.size || "").toLowerCase().includes(q) ||
           String(panel.location || "").toLowerCase().includes(q) ||
-          String(panel.zone || "").toLowerCase().includes(q);
+          String(panel.building || "").toLowerCase().includes(q) ||
+          String(panel.zone || "").toLowerCase().includes(q) ||
+          String(panel.manufacturerName || "").toLowerCase().includes(q);
         const matchesType = !typeFilter || panel.type === typeFilter;
         const matchesStatus = !statusFilter || panel.status === statusFilter;
         const matchesLocation = !locationFilter || panel.location === locationFilter;
-        return matchesSearch && matchesType && matchesStatus && matchesLocation;
+        const matchesBuilding = !buildingFilter || String(panel.building || "") === buildingFilter;
+        const matchesZone = !zoneFilter || String(panel.zone || "") === zoneFilter;
+        const matchesManufacturer = !manufacturerFilter || String(panel.manufacturerName || "") === manufacturerFilter;
+        const matchesRegisteredBy =
+          (!registeredByUidFilter && !registeredByNameFilter) ||
+          (registeredByUidFilter && panel.registeredByUid === registeredByUidFilter) ||
+          (registeredByNameFilter && String(panel.registeredBy || "").trim().toLowerCase() === registeredByNameFilter);
+        return (
+          matchesSearch &&
+          matchesType &&
+          matchesStatus &&
+          matchesLocation &&
+          matchesBuilding &&
+          matchesZone &&
+          matchesManufacturer &&
+          matchesRegisteredBy
+        );
       });
     };
 
@@ -1223,12 +1280,23 @@ export const DbService = {
           return { ...data, id: data.id || docSnap.id };
         });
 
-        const finalItems = !options.cursor
-          ? reconcileReadOnlyWithOutbox(items)
-          : items;
+        const finalItems = filterLocally(
+          !options.cursor ? reconcileReadOnlyWithOutbox(items) : items
+        );
 
-        if (!options.cursor && !typeFilter && !statusFilter && !locationFilter && items.length > 0) {
-          offlineEngine.saveCache("formworkPanels", finalItems);
+        if (
+          !options.cursor &&
+          !typeFilter &&
+          !statusFilter &&
+          !locationFilter &&
+          !buildingFilter &&
+          !zoneFilter &&
+          !manufacturerFilter &&
+          !registeredByUidFilter &&
+          !registeredByNameFilter &&
+          items.length > 0
+        ) {
+          offlineEngine.saveCache("formworkPanels", reconcileReadOnlyWithOutbox(items));
         }
 
         return {
@@ -1425,16 +1493,16 @@ export const DbService = {
     }
   },
 
-  async addFormworkPanel(panel: AluminumFormworkPanel): Promise<void> {
-    await writeDocument<AluminumFormworkPanel>("formworkPanels", panel, initialFormworkPanels);
+  async addFormworkPanel(panel: AluminumFormworkPanel): Promise<WriteResult> {
+    return writeDocument<AluminumFormworkPanel>("formworkPanels", panel, []);
   },
 
-  async updateFormworkPanel(panel: AluminumFormworkPanel): Promise<void> {
-    await writeDocument<AluminumFormworkPanel>("formworkPanels", panel, initialFormworkPanels);
+  async updateFormworkPanel(panel: AluminumFormworkPanel): Promise<WriteResult> {
+    return writeDocument<AluminumFormworkPanel>("formworkPanels", panel, []);
   },
 
   async deleteFormworkPanel(id: string): Promise<void> {
-    await removeDocument<AluminumFormworkPanel>("formworkPanels", id, initialFormworkPanels);
+    await removeDocument<AluminumFormworkPanel>("formworkPanels", id, []);
   },
 
   // === PANEL MOVEMENT LOGS ===
@@ -2119,8 +2187,8 @@ export const DbService = {
   async getStockTransactions(defaultItems: any[] = []): Promise<any[]> {
     return fetchCollection<any>("stockTransactions", defaultItems);
   },
-  async saveStockTransaction(tx: any): Promise<void> {
-    await writeDocument<any>("stockTransactions", tx, []);
+  async saveStockTransaction(tx: any): Promise<WriteResult> {
+    return writeDocument<any>("stockTransactions", tx, []);
   },
 
   async getStockDiscrepancies(defaultItems: any[] = []): Promise<any[]> {
@@ -2274,8 +2342,8 @@ export const DbService = {
   async getMaterials(defaultItems: any[] = []): Promise<any[]> {
     return fetchCollection<any>("materials", defaultItems);
   },
-  async addMaterial(item: any): Promise<void> {
-    await writeDocument<any>("materials", item, []);
+  async addMaterial(item: any): Promise<WriteResult> {
+    return writeDocument<any>("materials", item, []);
   },
 
   // 2. hseLogs (reuses existing "safetyLogs" collection)

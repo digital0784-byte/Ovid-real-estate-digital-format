@@ -502,26 +502,32 @@ service cloud.firestore {
     // 2. Projects, Sites & Registered Sites / Warehouses (Role-Scoped)
     match /projects/{projectId} {
       allow read: if isApprovedUser();
-      allow create, update: if isAdminOrHeadOffice() || isProjectManager();
-      allow delete: if isAdminOrHeadOffice();
+      allow create, update: if isDirectorOrAdmin() || isProjectManager();
+      allow delete: if isDirectorOrAdmin();
     }
 
     match /sites/{siteId} {
       allow read: if isApprovedUser();
-      allow create, update: if isAdminOrHeadOffice() || isProjectManager();
-      allow delete: if isAdminOrHeadOffice();
+      allow create, update: if isDirectorOrAdmin() || isProjectManager();
+      allow delete: if isDirectorOrAdmin();
     }
 
     match /registeredSites/{siteId} {
       allow read: if isApprovedUser();
-      allow create, update: if isAdminOrHeadOffice() || (isSiteStoreRole() && isAuthorizedForSite(siteId)) || isWarehouseRole();
-      allow delete: if isAdminOrHeadOffice();
+      allow create, update: if isDirectorOrAdmin() || (isSiteStoreRole() && isAuthorizedForSite(siteId)) || isWarehouseRole();
+      allow delete: if isDirectorOrAdmin();
+    }
+
+    match /registeredProjects/{projectId} {
+      allow read: if isApprovedUser();
+      allow create, update: if isDirectorOrAdmin() || isProjectManager();
+      allow delete: if isDirectorOrAdmin();
     }
 
     match /siteStores/{storeId} {
       allow read: if isApprovedUser();
-      allow create, update: if isAdminOrHeadOffice() || (isSiteStoreRole() && isAuthorizedForSite(storeId));
-      allow delete: if isAdminOrHeadOffice();
+      allow create, update: if isDirectorOrAdmin() || (isSiteStoreRole() && isAuthorizedForSite(storeId));
+      allow delete: if isDirectorOrAdmin();
     }
 
     match /registeredWarehouses/{warehouseId} {
@@ -538,14 +544,14 @@ service cloud.firestore {
 
     match /zones/{zoneId} {
       allow read: if isApprovedUser();
-      allow create, update: if isAdminOrHeadOffice() || isProjectManager() || isSiteEngineer() || isOfficeTechnicalEngineering() || isSupervisor();
-      allow delete: if isAdminOrHeadOffice();
+      allow create, update: if isDirectorOrAdmin() || isProjectManager() || isSiteEngineer() || isOfficeTechnicalEngineering() || isSupervisor();
+      allow delete: if isDirectorOrAdmin();
     }
 
     match /floorZones/{fzId} {
       allow read: if isApprovedUser();
-      allow create, update: if isSiteStoreRole() || isProjectManager() || isSiteEngineer() || isOfficeTechnicalEngineering() || isAdminOrHeadOffice();
-      allow delete: if isAdminOrHeadOffice();
+      allow create, update: if isSiteStoreRole() || isProjectManager() || isSiteEngineer() || isOfficeTechnicalEngineering() || isDirectorOrAdmin();
+      allow delete: if isDirectorOrAdmin();
     }
 
     // 3. Employees, Workers & Teams
@@ -728,8 +734,8 @@ service cloud.firestore {
     // 6. Materials, Material Categories, Inventory & Audits
     match /materials/{materialId} {
       allow read: if isApprovedUser();
-      allow create: if isWarehouseRole();
-      allow update: if isWarehouseRole() || isSiteStoreRole();
+      allow create: if isWarehouseRole() || isStoreManager() || isDirectorStrict();
+      allow update: if isWarehouseRole() || isSiteStoreRole() || isDirectorStrict();
       allow delete: if isAdminOrHeadOffice();
     }
 
@@ -825,8 +831,8 @@ service cloud.firestore {
     }
 
     match /stockTransactions/{transactionId} {
-      allow read: if isWarehouseRole() || isSiteStoreRole() || isFinanceManager() || isAdminOrHeadOffice();
-      allow create: if isWarehouseRole() || isSiteStoreRole() || isAdminOrHeadOffice();
+      allow read: if isWarehouseRole() || isSiteStoreRole() || isFinanceManager() || isAdminOrHeadOffice() || isDirectorStrict();
+      allow create: if isWarehouseRole() || isSiteStoreRole() || isAdminOrHeadOffice() || isDirectorStrict();
       allow update, delete: if false; // Immutable audit ledger
     }
 

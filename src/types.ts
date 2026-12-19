@@ -627,6 +627,7 @@ export interface AluminumFormworkPanel {
   rfidTag?: string;
   barcode?: string;
   qrCode?: string;
+  qrProjectName?: string; // Informational only — never used as panel location/project
   
   // Warehouse Storage Location
   warehouseLocation?: string; // Block A - Rack 04 - Shelf B
@@ -650,6 +651,12 @@ export interface AluminumFormworkPanel {
   responsibleSupervisor?: string;
   responsibleTeam?: string;
   gpsCoordinates?: { lat: number; lng: number };
+
+  // Registration & Sync Metadata
+  registeredBy?: string;
+  registeredByUid?: string;
+  syncStatus?: "synced" | "pending" | "failed";
+  syncError?: string;
 }
 
 export interface PanelMovementLog {
