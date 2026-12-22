@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { UserRole } from "../types";
 import { computeAutoColumnWidths, formatIsoDate } from "./panelExportService";
+import { downloadBlobSmart } from "../utils/mobileDownload";
 
 export const PENDING_MATERIAL_SCANS_STORAGE_KEY = "ovid_pending_material_scans_v1";
 
@@ -451,7 +452,11 @@ export function buildMaterialExcelWorkbook(materials: any[], companyName = ""): 
 export function downloadMaterialExcel(materials: any[], companyName = ""): string {
   const wb = buildMaterialExcelWorkbook(materials, companyName);
   const filename = `Material_Master_${formatIsoDate(new Date())}.xlsx`;
-  XLSX.writeFile(wb, filename);
+  const buffer = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+  const blob = new Blob([buffer], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  void downloadBlobSmart(blob, filename);
   return filename;
 }
 

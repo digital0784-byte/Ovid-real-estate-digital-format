@@ -12,10 +12,12 @@ import { UserRole } from "../types";
 
 export const MFA_TTL_MS = 12 * 60 * 60 * 1000;
 
+const viteEnv = (import.meta as any)?.env || {};
+
 // MASTER SWITCH, OFF by default (owner decision). To turn it on everywhere flip ALL THREE:
 // build with VITE_MFA_ENFORCED=true, run the server with MFA_ENFORCED=true,
 // and set mfaEnforced() to true in firestore.rules (then publish the rules).
-export const MFA_ENFORCED: boolean = import.meta.env.VITE_MFA_ENFORCED === "true";
+export const MFA_ENFORCED: boolean = viteEnv.VITE_MFA_ENFORCED === "true";
 
 // Super Admin intentionally NOT listed (owner decision). To require MFA again add it here, in server.ts SENSITIVE_ROLES, src/services/authService.ts SENSITIVE_ROLES and firestore.rules isSensitiveRole()
 export const SENSITIVE_ROLES: ReadonlySet<string> = new Set([
@@ -35,7 +37,7 @@ export function isSensitiveRole(role: string | UserRole | undefined | null): boo
 }
 
 export const isDemoLoginEnabled: boolean = Boolean(
-  import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_LOGIN === "true"
+  viteEnv.DEV && viteEnv.VITE_ENABLE_DEMO_LOGIN === "true"
 );
 
 export interface AuthErrorLocalized {

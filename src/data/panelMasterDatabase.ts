@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { downloadBlobSmart } from "../utils/mobileDownload";
 
 export interface MasterPanelRecord {
   panelId: string;
@@ -244,18 +245,15 @@ export function downloadExcelFile(
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, "Panel Master DB");
-  XLSX.writeFile(workbook, fileName);
+  const buffer = XLSX.write(workbook, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+  const blob = new Blob([buffer], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  void downloadBlobSmart(blob, fileName);
 }
 
 // Download text string helper for SQL, CSV, JSON
 export function triggerTextDownload(content: string, fileName: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  void downloadBlobSmart(blob, fileName);
 }

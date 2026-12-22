@@ -277,4 +277,7 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   return errInfo;
 }
 
-export { app, db, auth, storage, isFirebaseReady };
+const activeFirebaseProjectId = firebaseConfig.projectId || "";
+const activeFirestoreDatabaseId = firebaseConfig.firestoreDatabaseId || "(default)";
+
+export { app, db, auth, storage, isFirebaseReady, activeFirebaseProjectId, activeFirestoreDatabaseId };

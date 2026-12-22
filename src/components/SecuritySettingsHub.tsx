@@ -3,6 +3,8 @@ import { UserRole, AuditLog } from "../types";
 import { UserRoleApprovalHub } from "./UserRoleApprovalHub";
 import { FirebaseConfigModal } from "./FirebaseConfigModal";
 import { EnterpriseSettingsPanels } from "./EnterpriseSettingsPanels";
+import { FirebaseDatabaseInfoCard } from "./FirebaseDatabaseInfoCard";
+import { loadPendingPanelScans } from "../services/panelScanRegistrationService";
 import { db, auth, isFirebaseReady } from "../firebase";
 import { doc, setDoc } from "firebase/firestore";
 import {
@@ -543,6 +545,13 @@ export function SecuritySettingsHub({
                 </button>
               )}
             </div>
+
+            <FirebaseDatabaseInfoCard
+              isAmharic={isAmharic}
+              userEmail={currentUserProfile?.email}
+              userRole={String(currentUserProfile?.role || currentUserRole)}
+              pendingCount={loadPendingPanelScans().length}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {dashboardModules.map((mod, idx) => (

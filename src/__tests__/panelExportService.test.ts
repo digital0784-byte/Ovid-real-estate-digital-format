@@ -5,10 +5,12 @@ import {
   buildPanelExcelWorkbook,
   buildPanelExportRows,
   buildPanelExportSummary,
+  buildPanelPrintableHtml,
   buildPanelRegisterFilename,
   PANEL_EXPORT_HEADERS,
   selectPanelsForExport,
 } from "../services/panelExportService";
+import { getPdfColumnWidths, PDF_COLUMN_WEIGHTS } from "../services/panelPdfExport";
 import { AluminumFormworkPanel, PanelStatus, PanelType } from "../types";
 
 function makePanel(overrides: Partial<AluminumFormworkPanel>): AluminumFormworkPanel {
@@ -160,5 +162,70 @@ describe("panelExportService", () => {
     const csv = buildPanelCsv([panel]);
     expect(csv).toContain("አዲስ አበባ ሳይት");
     expect(csv).toContain('"ግድግዳ ፓነል, A (WP-600-2700)"');
+  });
+
+  it("exports remainingUsefulLifePercent and Kumkang panel rows accurately", () => {
+    const kumkang = makePanel({
+      id: "PNL-KUM-1",
+      serialNumber: "V1250500021847",
+      panelName: "AL-WALL RK (Rocker Panel) 600x2450 mm",
+      panelCode: "RK-600-2450",
+      size: "600x2450 mm",
+      manufacturerName: "Kumkang Kind",
+      remainingUsefulLifePercent: 84.6,
+      location: "ጥይት ቤት",
+      building: "Block A",
+      zone: "Floor 1 · Zone A",
+    });
+
+    const rows = buildPanelExportRows([kumkang]);
+    expect(rows[0]["Remaining life %"]).toBe(84.6);
+    expect(rows[0]["Manufacturer"]).toBe("Kumkang Kind");
+    expect(rows[0]["Serial"]).toBe("V1250500021847");
+
+    const wb = buildPanelExcelWorkbook([kumkang], { projectName: "ጥይት ቤት" });
+    const panelsAoA = XLSX.utils.sheet_to_json<any[]>(wb.Sheets["Panels"], { header: 1 });
+    expect(panelsAoA[1]).toContain("V1250500021847");
+    expect(panelsAoA[1]).toContain("Kumkang Kind");
+    expect(panelsAoA[1]).toContain(84.6);
+
+    const fname = buildPanelRegisterFilename("ጥይት ቤት", new Date(2026, 11, 19), "html");
+    expect(fname).toBe("Panel_Register_ጥይት_ቤት_2026-12-19.html");
+  });
+
+  it("builds a standalone A4 printable HTML report with Amharic text and escaped HTML", () => {
+    const panel = makePanel({
+      serialNumber: "V1250500021847",
+      panelName: "<script>alert(1)</script> ግድግዳ ፓነል",
+      remainingUsefulLifePercent: 92.3,
+      location: "ጥይት ቤት",
+    });
+    const html = buildPanelPrintableHtml([panel], {
+      companyName: "Test Co",
+      title: "የፓነል መዝገብ ሪፖርት",
+      date: new Date(2026, 11, 19),
+    });
+    expect(html).toContain("<!DOCTYPE html>");
+    expect(html).toContain("size: A4 landscape");
+    expect(html).toContain("Noto Sans Ethiopic");
+    expect(html).toContain("V1250500021847");
+    expect(html).toContain("92.3");
+    expect(html).toContain("ጥይት ቤት");
+    expect(html).toContain("የፓነል መዝገብ ሪፖርት");
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+
+  it("produces exact 100% column layout weights and .pdf filename for direct download", () => {
+    const sum = PANEL_EXPORT_HEADERS.reduce((acc, h) => acc + PDF_COLUMN_WEIGHTS[h], 0);
+    expect(sum).toBeCloseTo(100, 5);
+
+    const widths = getPdfColumnWidths(2134);
+    expect(widths).toHaveLength(19);
+    expect(widths.reduce((acc, w) => acc + w, 0)).toBe(2134);
+    expect(widths.every((w) => w > 0)).toBe(true);
+
+    const pdfName = buildPanelRegisterFilename("ጥይት ቤት", new Date(2026, 11, 19), "pdf");
+    expect(pdfName).toBe("Panel_Register_ጥይት_ቤት_2026-12-19.pdf");
   });
 });

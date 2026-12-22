@@ -1503,12 +1503,12 @@ export function exportReportToExcel(report: GeneratedReportResult, filenamePrefi
       const blob = new Blob([buf], {
         type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${filenamePrefix}-${report.reportType}-${new Date().toISOString().slice(0, 10)}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const filename = `${filenamePrefix}-${report.reportType}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      void import("../utils/mobileDownload")
+        .then(({ downloadBlobSmart }) => downloadBlobSmart(blob, filename))
+        .catch(() => {
+          // Ignore in non-browser environments
+        });
     } catch {
       // Headless environment (Vitest/jsdom)
     }

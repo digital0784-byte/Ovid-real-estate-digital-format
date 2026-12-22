@@ -5,6 +5,7 @@ import {
   collection, 
   doc, 
   getDoc,
+  getDocFromServer,
   getDocs, 
   getCountFromServer,
   setDoc, 
@@ -23,6 +24,11 @@ import {
 } from "firebase/firestore";
 import { DEFAULT_DESIGN_CYCLES, PanelDesignLifeSettings } from "./panelLifeService";
 import { DEFAULT_FLOOR_CYCLE_SETTINGS, FloorCycleSettings } from "./floorCycleService";
+import {
+  executeVerifiedWrite,
+  verifyBatchOnServer,
+  type BatchVerificationResult,
+} from "./verifiedWriteHelper";
 import { 
   Worker, 
   Team, 
@@ -202,6 +208,7 @@ export function capOfflineCacheList<T>(
 export interface WriteResult {
   synced: boolean;
   queued: boolean;
+  verifiedAt?: string;
   error?: string;
   errorCode?: string;
 }
@@ -457,7 +464,49 @@ async function writeDocument<T extends { id: string }>(collectionName: string, i
   };
 
   // 3. Primary Firestore sync with idempotent setDoc or durable queue fallback
+  const requiresServerVerification =
+    collectionName === "formworkPanels" || collectionName === "panelMovementLogs";
+
+  const enqueueInOutbox = async (payloadToQueue: any) => {
+    offlineEngine.queueOutbox("set", collectionName, sanitizedItem.id, payloadToQueue);
+    try {
+      const { offlineSyncService } = await import("./offlineSyncService");
+      offlineSyncService.enqueue(collectionName, "set", payloadToQueue);
+    } catch {}
+  };
+
   if (isFirebaseReady && db) {
+    if (requiresServerVerification) {
+      const syncPayload = {
+        ...itemWithTimestamp,
+        serverReceivedAt: new Date().toISOString(),
+      };
+      const verifiedRes = await executeVerifiedWrite({
+        collectionName,
+        id: sanitizedItem.id,
+        payload: syncPayload,
+        hasCurrentUser: Boolean(auth?.currentUser),
+        writeFn: async () => {
+          await setDoc(doc(db, collectionName, sanitizedItem.id), syncPayload, { merge: true });
+        },
+        readBackFn: async () => {
+          return getDocFromServer(doc(db, collectionName, sanitizedItem.id));
+        },
+        onQueue: async () => {
+          await enqueueInOutbox(itemWithTimestamp);
+        },
+      });
+      if (verifiedRes.synced) {
+        const verifiedItem: any = {
+          ...sanitizedItem,
+          syncStatus: "synced",
+          verifiedAt: verifiedRes.verifiedAt,
+        };
+        offlineEngine.updateCacheItem<T>(collectionName, verifiedItem, defaultData);
+      }
+      return verifiedRes;
+    }
+
     try {
       console.log(`[DbService] Writing document "${sanitizedItem.id}" to Firestore collection "${collectionName}"...`);
       const syncPayload = {
@@ -484,11 +533,7 @@ async function writeDocument<T extends { id: string }>(collectionName: string, i
         };
       } else {
         console.warn(`Firestore primary write failed for "${collectionName}/${sanitizedItem.id}". Enqueueing in durable outbox:`, err);
-        offlineEngine.queueOutbox("set", collectionName, sanitizedItem.id, itemWithTimestamp);
-        try {
-          const { offlineSyncService } = await import("./offlineSyncService");
-          offlineSyncService.enqueue(collectionName, "set", itemWithTimestamp);
-        } catch {}
+        await enqueueInOutbox(itemWithTimestamp);
         return {
           synced: false,
           queued: true,
@@ -498,11 +543,7 @@ async function writeDocument<T extends { id: string }>(collectionName: string, i
       }
     }
   } else {
-    offlineEngine.queueOutbox("set", collectionName, sanitizedItem.id, itemWithTimestamp);
-    try {
-      const { offlineSyncService } = await import("./offlineSyncService");
-      offlineSyncService.enqueue(collectionName, "set", itemWithTimestamp);
-    } catch {}
+    await enqueueInOutbox(itemWithTimestamp);
     return {
       synced: false,
       queued: true,
@@ -1089,6 +1130,65 @@ export const DbService = {
     return fetchCollection<AluminumFormworkPanel>("formworkPanels", initialFormworkPanels, safeLimit);
   },
 
+  async getAllFormworkPanelsForExport(maxTotal: number = 5000): Promise<AluminumFormworkPanel[]> {
+    const safeCap = Math.max(100, Math.min(10000, Math.floor(maxTotal)));
+    const batchSize = 500;
+    if (canQueryFirestore() && db) {
+      const colRef = collection(db, "formworkPanels");
+      const collected: AluminumFormworkPanel[] = [];
+      const seenIds = new Set<string>();
+      let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+      let useCreatedAtOrder = true;
+
+      try {
+        while (collected.length < safeCap) {
+          const remaining = safeCap - collected.length;
+          const step = Math.min(batchSize, remaining);
+          const constraints: QueryConstraint[] = [];
+          if (useCreatedAtOrder) {
+            constraints.push(orderBy("createdAt", "desc"));
+          } else {
+            constraints.push(orderBy(documentId(), "desc"));
+          }
+          if (cursor) {
+            constraints.push(startAfter(cursor));
+          }
+          constraints.push(limit(step));
+
+          let snapshot;
+          try {
+            snapshot = await getDocs(query(colRef, ...constraints));
+          } catch (orderErr) {
+            if (useCreatedAtOrder && !cursor) {
+              useCreatedAtOrder = false;
+              continue;
+            }
+            throw orderErr;
+          }
+
+          if (snapshot.empty) break;
+
+          for (const docSnap of snapshot.docs) {
+            const data = docSnap.data() as AluminumFormworkPanel;
+            const id = data.id || docSnap.id;
+            if (id && !seenIds.has(id)) {
+              seenIds.add(id);
+              collected.push({ ...data, id });
+            }
+          }
+
+          if (snapshot.docs.length < step) break;
+          cursor = snapshot.docs[snapshot.docs.length - 1];
+        }
+
+        return offlineEngine.reconcileWithOutbox<AluminumFormworkPanel>("formworkPanels", collected);
+      } catch (err) {
+        console.warn("[DbService] getAllFormworkPanelsForExport failed, falling back to getFormworkPanels:", err);
+      }
+    }
+    return this.getFormworkPanels(500);
+  },
+
   async queryFormworkPanelsPage(
     options: FormworkPanelPageQuery = {}
   ): Promise<FormworkPanelPageResult> {
@@ -1505,6 +1605,23 @@ export const DbService = {
     await removeDocument<AluminumFormworkPanel>("formworkPanels", id, []);
   },
 
+  async verifyFormworkPanelsBatchOnServer(
+    panelIds: string[]
+  ): Promise<BatchVerificationResult<AluminumFormworkPanel>> {
+    if (!isFirebaseReady || !db) {
+      return {
+        total: Array.from(new Set(panelIds.filter(Boolean))).length,
+        foundIds: [],
+        missingIds: Array.from(new Set(panelIds.filter(Boolean))),
+        foundDocs: [],
+        errors: {},
+      };
+    }
+    return verifyBatchOnServer<AluminumFormworkPanel>(panelIds, (id) =>
+      getDocFromServer(doc(db, "formworkPanels", id))
+    );
+  },
+
   // === PANEL MOVEMENT LOGS ===
   async getPanelMovementLogs(maxLimit: number = MAX_FORMWORK_REALTIME_LIMIT): Promise<PanelMovementLog[]> {
     const safeLimit = Math.max(1, Math.min(500, Math.floor(maxLimit)));
@@ -1579,8 +1696,8 @@ export const DbService = {
     }
   },
 
-  async addPanelMovementLog(log: PanelMovementLog): Promise<void> {
-    await writeDocument<PanelMovementLog>("panelMovementLogs", log, initialMovementLogs);
+  async addPanelMovementLog(log: PanelMovementLog): Promise<WriteResult> {
+    return writeDocument<PanelMovementLog>("panelMovementLogs", log, initialMovementLogs);
   },
 
   // === PANEL LIFE SETTINGS (Reuses rules-covered "panelMovementLogs" doc "formworkSettings_panelLife") ===

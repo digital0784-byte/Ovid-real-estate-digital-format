@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Printer, X, QrCode, FileText, Building2 } from "lucide-react";
+import { Printer, X, QrCode, FileText, Building2, Download } from "lucide-react";
 import type { AluminumFormworkPanel } from "../types";
 import type { PendingPanelScanItem } from "../services/panelScanRegistrationService";
 import {
@@ -11,6 +11,12 @@ import {
   PANEL_EXPORT_HEADERS,
   saveCompanyDisplayName,
 } from "../services/panelExportService";
+import { downloadPanelPdfSmart } from "../services/panelPdfExport";
+import {
+  openExportReadyModal,
+  shareFileToDevice,
+  type SmartDownloadResult,
+} from "../utils/mobileDownload";
 
 export interface PanelPrintReportModalProps {
   isOpen: boolean;
@@ -18,6 +24,7 @@ export interface PanelPrintReportModalProps {
   panels: AluminumFormworkPanel[];
   pendingMap?: Map<string, PendingPanelScanItem>;
   companyName?: string;
+  projectName?: string;
   title?: string;
   filterSummary?: string;
   isAmharic?: boolean;
@@ -30,6 +37,7 @@ export const PanelPrintReportModal: React.FC<PanelPrintReportModalProps> = ({
   panels,
   pendingMap,
   companyName: companyNameProp,
+  projectName,
   title,
   filterSummary,
   isAmharic = false,
@@ -42,6 +50,12 @@ export const PanelPrintReportModal: React.FC<PanelPrintReportModalProps> = ({
   );
   const [qrMap, setQrMap] = useState<Record<string, string>>({});
   const [isGeneratingQr, setIsGeneratingQr] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [pdfFeedback, setPdfFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+    result?: SmartDownloadResult;
+  } | null>(null);
 
   useEffect(() => {
     if (companyNameProp && companyNameProp.trim()) {
@@ -83,21 +97,64 @@ export const PanelPrintReportModal: React.FC<PanelPrintReportModalProps> = ({
     window.print();
   };
 
+  const handleDownloadPdf = async () => {
+    setIsDownloadingPdf(true);
+    setPdfFeedback(null);
+    try {
+      const result = await downloadPanelPdfSmart(panels, {
+        companyName: companyHeader,
+        projectName,
+        title: reportTitle,
+        filterSummary: filterSummary || t("All records", "ሁሉም መዝገቦች"),
+        pendingMap,
+        includeQrLabels: includeQrPage,
+        qrMap,
+      });
+      setPdfFeedback({
+        type: "success",
+        result,
+        message:
+          result.method === "server" || result.method === "bridge"
+            ? t(
+                `PDF ready: ${result.filename} — saving to Downloads / File Manager.`,
+                `PDF ተዘጋጅቷል: ${result.filename} — ወደ File Manager / Downloads በመውረድ ላይ ነው።`
+              )
+            : t(
+                `PDF ready: ${result.filename} — tap 'Save Options' if download did not start.`,
+                `PDF ተዘጋጅቷል: ${result.filename} — ማውረድ ካልጀመረ 'ማውረጃ አማራጮች' የሚለውን ይጫኑ።`
+              ),
+      });
+    } catch (err: any) {
+      setPdfFeedback({
+        type: "error",
+        message: String(
+          err?.message ||
+            t(
+              "Could not create PDF file. Please try again.",
+              "የPDF ፋይል መፍጠር አልተቻለም። እባክዎ እንደገና ይሞክሩ።"
+            )
+        ),
+      });
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-start justify-center p-4 overflow-y-auto print:static print:bg-white print:p-0 print:block print-report-root">
+    <div className="fixed inset-0 z-[10000] bg-slate-950/80 backdrop-blur-sm flex items-start justify-center p-2 sm:p-4 overflow-y-auto print:static print:bg-white print:p-0 print:block print-report-root">
       <div className="bg-white rounded-2xl max-w-[1200px] w-full shadow-2xl border border-slate-200 my-auto max-h-[94vh] flex flex-col print:max-w-none print:max-h-none print:shadow-none print:border-0 print:rounded-none print:block ethiopic-font">
         {/* Controls Header (hidden when printing) */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-slate-200 bg-slate-50 rounded-t-2xl print:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-slate-200 bg-slate-50 rounded-t-2xl print:hidden">
           <div className="flex items-center gap-2.5">
-            <FileText className="text-rose-600" size={20} />
+            <FileText className="text-rose-600 shrink-0" size={20} />
             <div>
               <h3 className="text-sm font-black text-slate-900">
-                {t("PDF / Print Report Preview (A4 Landscape)", "የPDF / ህትመት ሪፖርት ቅድመ እይታ (A4 Landscape)")}
+                {t("PDF Report Preview (A4 Landscape)", "የPDF ሪፖርት ቅድመ እይታ (A4 Landscape)")}
               </h3>
               <p className="text-[11px] text-slate-500">
                 {t(
-                  "Choose 'Save as PDF' in your browser print dialog. Supports Amharic (Ethiopic) text.",
-                  "በህትመት መስኮቱ ላይ 'Save as PDF' ይምረጡ። አማርኛ (Ethiopic) ፊደላትን በትክክል ያትማል።"
+                  "Tap 'Download PDF' to save directly to your phone's File Manager (Downloads). Supports Amharic text.",
+                  "ቀጥታ በስልክዎ File Manager (Downloads) ውስጥ ለማስቀመጥ 'PDF አውርድ' የሚለውን ይጫኑ። አማርኛ ፊደላትን በትክክል ይይዛል።"
                 )}
               </p>
             </div>
@@ -128,15 +185,29 @@ export const PanelPrintReportModal: React.FC<PanelPrintReportModalProps> = ({
 
             <button
               type="button"
+              onClick={handleDownloadPdf}
+              disabled={isGeneratingQr || isDownloadingPdf || panels.length === 0}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download size={14} />
+              <span>
+                {isDownloadingPdf
+                  ? t("Creating PDF...", "PDF በመፍጠር ላይ...")
+                  : t("Download PDF (.pdf)", "PDF አውርድ (.pdf)")}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={handlePrint}
-              disabled={isGeneratingQr}
-              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              disabled={isGeneratingQr || isDownloadingPdf || panels.length === 0}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Printer size={14} />
               <span>
                 {isGeneratingQr
                   ? t("Preparing QR...", "QR በማዘጋጀት ላይ...")
-                  : t("Print / Save PDF", "አትም / PDF አስቀምጥ")}
+                  : t("Print", "አትም")}
               </span>
             </button>
 
@@ -150,6 +221,50 @@ export const PanelPrintReportModal: React.FC<PanelPrintReportModalProps> = ({
             </button>
           </div>
         </div>
+
+        {pdfFeedback && (
+          <div
+            className={`px-4 sm:px-6 py-2.5 text-xs font-semibold border-b flex flex-wrap items-center justify-between gap-2 print:hidden ${
+              pdfFeedback.type === "success"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                : "bg-rose-50 border-rose-200 text-rose-800"
+            }`}
+          >
+            <span className="break-all">{pdfFeedback.message}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {pdfFeedback.result?.downloadUrl && (
+                <a
+                  href={pdfFeedback.result.downloadUrl}
+                  download={pdfFeedback.result.filename}
+                  rel="noopener"
+                  className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold"
+                >
+                  {t("Download Again", "እንደገና አውርድ")}
+                </a>
+              )}
+              {pdfFeedback.result?.canShare && pdfFeedback.result?.blob && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void shareFileToDevice(pdfFeedback.result!.blob, pdfFeedback.result!.filename)
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  {t("Save / Share", "አስቀምጥ / አጋራ")}
+                </button>
+              )}
+              {pdfFeedback.result && (
+                <button
+                  type="button"
+                  onClick={() => openExportReadyModal(pdfFeedback.result!)}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 text-[11px] font-bold cursor-pointer"
+                >
+                  {t("Save Options", "ማውረጃ አማራጮች")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Printable Document Content */}
         <div className="p-6 overflow-auto space-y-5 print:p-0 print:overflow-visible print-a4-landscape">

@@ -49,8 +49,12 @@ import {
   Keyboard,
   WifiOff,
   Sliders,
-  Database
+  Database,
+  Copy,
+  Check,
+  CheckCircle2,
 } from "lucide-react";
+import { auth } from "../firebase";
 import type { DocumentData, QueryDocumentSnapshot } from "firebase/firestore";
 import { 
   ResponsiveContainer, 
@@ -76,14 +80,18 @@ import { BatchQrLabelsModal } from "./BatchQrLabelsModal";
 import { DesignCyclesSettingsCard } from "./DesignCyclesSettingsCard";
 import { useHardwareScanner, HardwareScannerTerminator } from "../hooks/useHardwareScanner";
 import { MasterDataService } from "../services/masterDataService";
+import { KUMKANG_MANUFACTURER_NAME } from "../services/kumkangPanelDecoder";
 import { canRegisterProject } from "../services/projectRegistrationService";
 import { QuickRegisterProjectModal } from "./QuickRegisterProjectModal";
+import { FirebaseDatabaseInfoCard } from "./FirebaseDatabaseInfoCard";
+import type { BatchVerificationResult } from "../services/verifiedWriteHelper";
 import {
   buildPanelAndMovementLog,
   buildPanelReassignment,
   canRegisterFormworkByScan,
   classifyScannedDuplicate,
   deriveProjectScanOptions,
+  detectQrPayloadFormat,
   evaluateQrProjectMismatch,
   extractPanelSpecsFromQr,
   findDuplicatePanel,
@@ -91,6 +99,7 @@ import {
   loadHardwareScannerConfig,
   loadPendingPanelScans,
   PendingPanelScanItem,
+  QrPayloadFormat,
   saveHardwareScannerConfig,
   savePendingPanelScans,
 } from "../services/panelScanRegistrationService";
@@ -308,6 +317,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     building: string;
     zone: string;
     floor?: number;
+    manufacturer?: string;
   }>(() => {
     try {
       const raw = localStorage.getItem("ovid_panel_batch_defaults_v1");
@@ -318,12 +328,13 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
           building: typeof parsed?.building === "string" ? parsed.building : "",
           zone: typeof parsed?.zone === "string" ? parsed.zone : "",
           floor: Number.isFinite(Number(parsed?.floor)) && Number(parsed?.floor) > 0 ? Number(parsed.floor) : undefined,
+          manufacturer: typeof parsed?.manufacturer === "string" ? parsed.manufacturer : "",
         };
       }
     } catch {
       // ignore storage errors
     }
-    return { location: "", building: "", zone: "" };
+    return { location: "", building: "", zone: "", manufacturer: "" };
   });
   const batchDefaultsRef = useRef(batchDefaults);
   batchDefaultsRef.current = batchDefaults;
@@ -380,13 +391,26 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     Array<{
       id: string;
       serial: string;
+      rawText: string;
+      detectedFormat: QrPayloadFormat;
       outcome: "registered" | "skipped" | "failed" | "queued" | "moved";
       panelId?: string;
+      verifiedAt?: string;
       message: string;
       notice?: string;
       timestamp: string;
     }>
   >([]);
+  const [copiedScanId, setCopiedScanId] = useState<string | null>(null);
+  const [isVerifyingBatch, setIsVerifyingBatch] = useState(false);
+  const [batchVerification, setBatchVerification] = useState<BatchVerificationResult<AluminumFormworkPanel> | null>(null);
+  const [showTestScanModal, setShowTestScanModal] = useState(false);
+  const [testScanResult, setTestScanResult] = useState<{
+    rawText: string;
+    format: QrPayloadFormat;
+    specs: ReturnType<typeof extractPanelSpecsFromQr>;
+    scannedAt: string;
+  } | null>(null);
   const [pendingPanelScans, setPendingPanelScans] = useState<PendingPanelScanItem[]>(() =>
     loadPendingPanelScans()
   );
@@ -716,8 +740,26 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
           syncError: undefined,
         });
         if (writeRes.synced) {
-          await DbService.addPanelMovementLog(item.log);
-          syncedAny = true;
+          const logRes = await DbService.addPanelMovementLog(item.log);
+          if (logRes.synced) {
+            syncedAny = true;
+            const verifiedPanel: AluminumFormworkPanel = {
+              ...item.panel,
+              syncStatus: "synced",
+              syncError: undefined,
+              verifiedAt: writeRes.verifiedAt,
+            };
+            panelsRef.current = panelsRef.current.map((p) => (p.id === verifiedPanel.id ? verifiedPanel : p));
+            setPanels((prev) => prev.map((p) => (p.id === verifiedPanel.id ? verifiedPanel : p)));
+            setPagedPanels((prev) => prev.map((p) => (p.id === verifiedPanel.id ? verifiedPanel : p)));
+            setBatchRegisteredPanels((prev) => prev.map((p) => (p.id === verifiedPanel.id ? verifiedPanel : p)));
+          } else {
+            remaining.push({
+              ...item,
+              status: logRes.queued ? "pending" : "failed",
+              error: logRes.error || t("Movement log not confirmed by server", "የዝውውር መዝገብ በሰርቨር አልተረጋገጠም"),
+            });
+          }
         } else {
           remaining.push({
             ...item,
@@ -740,6 +782,45 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
     setMasterDbRefreshSignal((s) => s + 1);
     if (syncedAny) {
       await loadData();
+    }
+  };
+
+  const copyRawScanText = async (text: string, idKey: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+    setCopiedScanId(idKey);
+    setTimeout(() => setCopiedScanId((cur) => (cur === idKey ? null : cur)), 2000);
+  };
+
+  const handleVerifyBatchInFirebase = async () => {
+    if (batchRegisteredPanels.length === 0) return;
+    setIsVerifyingBatch(true);
+    try {
+      const ids = batchRegisteredPanels.map((p) => p.id);
+      const res = await DbService.verifyFormworkPanelsBatchOnServer(ids);
+      setBatchVerification(res);
+      if (res.foundIds.length > 0) {
+        const foundSet = new Set(res.foundIds);
+        const nowIso = new Date().toISOString();
+        setBatchRegisteredPanels((prev) =>
+          prev.map((p) => (foundSet.has(p.id) ? { ...p, syncStatus: "synced", verifiedAt: p.verifiedAt || nowIso } : p))
+        );
+      }
+    } finally {
+      setIsVerifyingBatch(false);
     }
   };
 
@@ -1249,37 +1330,72 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
       }));
     };
 
+    const panelWithRaw: AluminumFormworkPanel = {
+      ...panel,
+      ...(params.qrCode ? { rawQrText: params.qrCode } : {}),
+    };
+
     const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
-    if (isOffline) {
+    const isSignedIn = Boolean(auth?.currentUser);
+    if (isOffline || !isSignedIn) {
+      const reason = !isSignedIn
+        ? "Not signed in / አልገቡም"
+        : t("Offline — queued for sync", "ኦፍላይን — ለመላክ ተይዟል");
       const pendingPanel: AluminumFormworkPanel = {
-        ...panel,
+        ...panelWithRaw,
         syncStatus: "pending",
-        syncError: t("Offline — queued for sync", "ኦፍላይን — ለመላክ ተይዟል"),
+        syncError: reason,
       };
       const nextQueue: PendingPanelScanItem[] = [
-        ...loadPendingPanelScans(),
+        ...loadPendingPanelScans().filter((q) => q.panel.id !== panel.id),
         {
           panel: pendingPanel,
           log,
           queuedAt: new Date().toISOString(),
           status: "pending",
-          error: pendingPanel.syncError,
+          error: reason,
         },
       ];
       savePendingPanelScans(nextQueue);
       setPendingPanelScans(nextQueue);
       applyOptimisticInsert(pendingPanel);
       setMasterDbRefreshSignal((s) => s + 1);
-      return { panel: pendingPanel, log, queuedOffline: true, writeError: pendingPanel.syncError };
+      return { panel: pendingPanel, log, queuedOffline: true, writeError: reason };
     }
 
     try {
-      const writeRes = await DbService.addFormworkPanel(panel);
+      const writeRes = await DbService.addFormworkPanel(panelWithRaw);
       if (writeRes.synced) {
-        await DbService.addPanelMovementLog(log);
-        applyOptimisticInsert({ ...panel, syncStatus: "synced" });
+        const logRes = await DbService.addPanelMovementLog(log);
+        const verifiedPanel: AluminumFormworkPanel = {
+          ...panelWithRaw,
+          syncStatus: logRes.synced ? "synced" : "pending",
+          verifiedAt: writeRes.verifiedAt,
+          ...(logRes.synced ? {} : { syncError: logRes.error || t("Movement log pending server verification", "የዝውውር መዝገብ ማረጋገጫ በመጠባበቅ ላይ") }),
+        };
+        if (!logRes.synced) {
+          const nextQueue: PendingPanelScanItem[] = [
+            ...loadPendingPanelScans().filter((q) => q.panel.id !== panel.id),
+            {
+              panel: verifiedPanel,
+              log,
+              queuedAt: new Date().toISOString(),
+              status: logRes.queued ? "pending" : "failed",
+              error: verifiedPanel.syncError,
+            },
+          ];
+          savePendingPanelScans(nextQueue);
+          setPendingPanelScans(nextQueue);
+        }
+        applyOptimisticInsert(verifiedPanel);
         setMasterDbRefreshSignal((s) => s + 1);
-        return { panel: { ...panel, syncStatus: "synced" }, log, queuedOffline: false };
+        return {
+          panel: verifiedPanel,
+          log,
+          queuedOffline: !logRes.synced && logRes.queued,
+          failedWrite: !logRes.synced && !logRes.queued,
+          writeError: verifiedPanel.syncError,
+        };
       }
 
       const failedWrite = !writeRes.queued;
@@ -1409,8 +1525,11 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
       {
         id: `SCAN-${Date.now()}-${Math.random()}`,
         serial: updatedPanel.serialNumber,
-        outcome: writeRes.synced ? "moved" : "failed",
+        rawText: updatedPanel.rawQrText || updatedPanel.qrCode || updatedPanel.serialNumber,
+        detectedFormat: detectQrPayloadFormat(updatedPanel.rawQrText || updatedPanel.qrCode || updatedPanel.serialNumber),
+        outcome: writeRes.synced ? "moved" : writeRes.queued ? "queued" : "failed",
         panelId: updatedPanel.id,
+        verifiedAt: writeRes.verifiedAt,
         notice: mismatchNotice,
         message: writeRes.synced
           ? t(
@@ -1434,6 +1553,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
       typeof rawOrPayload === "string"
         ? rawOrPayload
         : String(rawOrPayload.raw || rawOrPayload.serialNumber || rawOrPayload.id || "");
+    const detectedFormat = detectQrPayloadFormat(rawStr);
     const nowTime = new Date().toLocaleTimeString();
 
     const activeSite = batchDefaultsRef.current;
@@ -1450,6 +1570,8 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
         {
           id: `SCAN-${Date.now()}-${Math.random()}`,
           serial: rawStr || "(project missing)",
+          rawText: rawStr,
+          detectedFormat,
           outcome: "failed",
           message: t(
             "Select a registered Project, Building, and Zone first.",
@@ -1469,6 +1591,8 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
         {
           id: `SCAN-${Date.now()}-${Math.random()}`,
           serial: specs.serialNumber || rawStr || "(empty)",
+          rawText: rawStr,
+          detectedFormat,
           outcome: "failed",
           message: t(
             specs.reasonEn || "QR code is missing panel type/name metadata.",
@@ -1512,6 +1636,8 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
         {
           id: `SCAN-${Date.now()}-${Math.random()}`,
           serial: specs.serialNumber,
+          rawText: rawStr,
+          detectedFormat,
           outcome: "skipped",
           panelId: duplicate.id,
           notice: mismatchNotice,
@@ -1542,6 +1668,8 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
           {
             id: `SCAN-${Date.now()}-${Math.random()}`,
             serial: specs.serialNumber,
+            rawText: rawStr,
+            detectedFormat,
             outcome: "skipped",
             panelId: duplicate.id,
             notice: mismatchNotice,
@@ -1576,9 +1704,9 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
         status: specs.status || PanelStatus.ACTIVE,
         weight: specs.weight,
         surfaceArea: specs.surfaceArea,
-        manufacturerName: specs.manufacturerName,
+        manufacturerName: specs.manufacturerName || batchDefaultsRef.current.manufacturer?.trim() || undefined,
         barcode: specs.barcode,
-        qrCode: specs.qrCode,
+        qrCode: rawStr || specs.qrCode,
         qrProjectName: specs.qrProjectName,
         initialCycles: 0,
         movementNotes: "registered by scan",
@@ -1593,8 +1721,11 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
         {
           id: `SCAN-${Date.now()}-${Math.random()}`,
           serial: panel.serialNumber,
+          rawText: rawStr,
+          detectedFormat,
           outcome: failedWrite ? "failed" : queuedOffline ? "queued" : "registered",
           panelId: panel.id,
+          verifiedAt: panel.verifiedAt,
           notice: mismatchNotice,
           message: failedWrite
             ? t(
@@ -1602,13 +1733,10 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                 `ማስቀመጥ አልተሳካም (${panel.id}): ${writeError || "ፈቃድ ተከልክሏል"}`
               )
             : queuedOffline
-              ? t(
-                  `Pending sync (${panel.id}) · ${specSummary}`,
-                  `ለመላክ በመጠባበቅ ላይ (${panel.id}) · ${specSummary}`
-                )
+              ? `${writeError || t("Pending sync", "ለመላክ በመጠባበቅ ላይ")} (${panel.id}) · ${specSummary}`
               : t(
-                  `Registered (${panel.id}) · ${specSummary}`,
-                  `ተመዝግቧል (${panel.id}) · ${specSummary}`
+                  `✓ Verified in Firebase (${panel.id}) · ${specSummary}`,
+                  `✓ በFirebase ተረጋግጧል (${panel.id}) · ${specSummary}`
                 ),
           timestamp: nowTime,
         },
@@ -1621,6 +1749,8 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
         {
           id: `SCAN-${Date.now()}-${Math.random()}`,
           serial: specs.serialNumber,
+          rawText: rawStr,
+          detectedFormat,
           outcome: "failed",
           message: t("Registration failed", "መመዝገብ አልተቻለም"),
           timestamp: nowTime,
@@ -6204,24 +6334,16 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     <div className="flex items-end space-x-2">
                       <button
                         onClick={() => {
-                          const headers = "Panel ID,Serial Number,Bundle Number,Size,Type,Location,Zone,Status,Usage Count,Weight (kg),castingCycles,designCycles,remainingLifePercent,lifeLevel\n";
-                          const rows = panels.map(p => {
-                            const life = getLifeForPanel(p);
-                            return `"${p.id}","${p.serialNumber}","${p.bundleNumber}","${p.size}","${p.type}","${p.location}","${p.zone}","${p.status}",${p.usageCount},${p.weight || 14.5},${life.cycles},${life.designCycles},${life.remainingPercent},"${life.level}"`;
-                          }).join("\n");
-                          const blob = new Blob([headers + rows], { type: "text/csv;charset=utf-8;" });
-                          const url = URL.createObjectURL(blob);
-                          const link = document.createElement("a");
-                          link.setAttribute("href", url);
-                          link.setAttribute("download", `Digital_Construction_ERP_Formwork_Stock_Balance_${new Date().toISOString().slice(0,10)}.csv`);
-                          document.body.appendChild(link);
-                          link.click();
-                          document.body.removeChild(link);
+                          void import("../services/panelExportService").then(({ downloadPanelExcelSmart }) =>
+                            downloadPanelExcelSmart(panels, {
+                              projectName: "Formwork_Stock_Balance",
+                            })
+                          );
                         }}
                         className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2 px-3 rounded-lg transition-colors flex items-center justify-center space-x-1.5"
                       >
                         <Download size={13} />
-                        <span>CSV Excel</span>
+                        <span>Excel (.xlsx)</span>
                       </button>
                       <button
                         onClick={() => {
@@ -7444,7 +7566,65 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     <strong className="font-mono text-slate-700">{new Date(selectedPanelForDetails.lastCycleAt).toLocaleDateString()}</strong>
                   </div>
                 )}
+                <div className="flex justify-between items-center pt-1 border-t border-slate-200">
+                  <span className="text-slate-500">{t("Firebase Sync:", "Firebase ማረጋገጫ፡")}</span>
+                  {selectedPanelForDetails.syncStatus === "failed" ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                      {t("✗ Failed", "✗ አልተሳካም")}
+                    </span>
+                  ) : selectedPanelForDetails.syncStatus === "pending" ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                      {t("⏳ Pending", "⏳ በመጠባበቅ ላይ")}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      {t("✓ Verified in Firebase", "✓ በFirebase ተረጋግጧል")}
+                      {selectedPanelForDetails.verifiedAt
+                        ? ` · ${new Date(selectedPanelForDetails.verifiedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+                {selectedPanelForDetails.syncError && (
+                  <p className="text-[10px] text-rose-700 break-words">{selectedPanelForDetails.syncError}</p>
+                )}
               </div>
+
+              {(() => {
+                const rawQr = String(
+                  selectedPanelForDetails.rawQrText ||
+                    selectedPanelForDetails.qrCode ||
+                    selectedPanelForDetails.serialNumber ||
+                    ""
+                );
+                const fmt = detectQrPayloadFormat(rawQr);
+                const copyKey = `detail-${selectedPanelForDetails.id}`;
+                return (
+                  <div className="bg-slate-900 text-slate-100 rounded-xl p-3 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold uppercase text-slate-400">
+                          {t("Raw QR text", "ዋናው QR ጽሑፍ")}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-700 text-amber-300 font-mono text-[10px] font-bold">
+                          {fmt}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void copyRawScanText(rawQr, copyKey)}
+                        className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedScanId === copyKey ? <Check size={10} /> : <Copy size={10} />}
+                        <span>{copiedScanId === copyKey ? t("Copied", "ተቀድቷል") : t("Copy raw text", "ጽሑፉን ቅዳ")}</span>
+                      </button>
+                    </div>
+                    <pre className="font-mono text-[11px] bg-slate-950 border border-slate-700 rounded-lg p-2 whitespace-pre-wrap break-all text-emerald-300 select-all">
+                      {rawQr || "—"}
+                    </pre>
+                  </div>
+                );
+              })()}
 
               <div className="flex items-center space-x-2 pt-2">
                 <button
@@ -7502,6 +7682,15 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                 <X size={18} />
               </button>
             </div>
+
+            {/* Database Info Card (shows exact projectId, databaseId, user, online state, pending count) */}
+            <FirebaseDatabaseInfoCard
+              isAmharic={isAmharic}
+              userEmail={auth?.currentUser?.email || ""}
+              userRole={currentUserRole}
+              pendingCount={pendingPanelScans.length}
+              compact
+            />
 
             {/* Sticky active project banner while scanning */}
             {isBatchDefaultsComplete && (
@@ -7728,6 +7917,29 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                     </div>
                   </div>
 
+                  {/* Optional default manufacturer tag (useful for Kumkang stickers without brand prefix in QR) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                    <label className="font-semibold text-slate-700 flex items-center gap-2">
+                      <span>{t("Manufacturer (when not in QR):", "አምራች (በQR ውስጥ ከሌለ):")}</span>
+                      <select
+                        value={batchDefaults.manufacturer || ""}
+                        onChange={(e) =>
+                          setBatchDefaults((d) => ({ ...d, manufacturer: e.target.value }))
+                        }
+                        className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-900 font-medium focus:border-emerald-500 outline-none"
+                      >
+                        <option value="">{t("Auto from QR", "ከQR በራስ-ሰር")}</option>
+                        <option value={KUMKANG_MANUFACTURER_NAME}>{KUMKANG_MANUFACTURER_NAME}</option>
+                      </select>
+                    </label>
+                    <span className="text-[10px] text-slate-500">
+                      {t(
+                        "Supports all Kumkang codes: W, IWP, EWP, SD, SL, S, B, BS, BB, MB, EB, KDB, IC, OC, EC, SC, KP, RK, ST, LS, DH, PH",
+                        "ሁሉንም የKumkang ኮዶች ይደግፋል፡ W, IWP, EWP, SD, SL, S, B, BS, BB, MB, EB, KDB, IC, OC, EC, SC, KP, RK, ST, LS, DH, PH"
+                      )}
+                    </span>
+                  </div>
+
                   {/* Batch auto-move switch for panels already registered under another project */}
                   <label className="flex items-center gap-2 pt-1 text-[11px] font-semibold text-slate-700 cursor-pointer select-none">
                     <input
@@ -7827,6 +8039,15 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                   <span>{t("Start Phone Camera Batch Scan", "በስልክ ካሜራ መመዝገብ ጀምር")}</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => setShowTestScanModal(true)}
+                  className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-sm cursor-pointer"
+                >
+                  <Eye size={14} />
+                  <span>{t("Test scan (no save)", "ሙከራ ስካን (ሳይቀመጥ)")}</span>
+                </button>
+
                 <input
                   type="text"
                   data-scanner-target="true"
@@ -7854,6 +8075,70 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                   className="flex-1 min-w-[200px] px-3 py-2.5 bg-slate-50 border border-slate-300 focus:border-emerald-500 disabled:bg-slate-100 disabled:text-slate-400 rounded-xl text-xs font-mono text-slate-900 outline-none"
                 />
               </div>
+
+              {testScanResult && (
+                <div className="bg-indigo-50 border-2 border-indigo-300 rounded-xl p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-indigo-950 flex items-center gap-2">
+                      <span>{t("Test Scan Result (Nothing Saved)", "የሙከራ ስካን ውጤት (ምንም አልተቀመጠም)")}</span>
+                      <span className="px-2 py-0.5 rounded bg-indigo-900 text-amber-300 font-mono text-[10px]">
+                        {testScanResult.format}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void copyRawScanText(testScanResult.rawText, "test-scan")}
+                        className="px-2 py-1 rounded bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedScanId === "test-scan" ? <Check size={11} /> : <Copy size={11} />}
+                        <span>{copiedScanId === "test-scan" ? t("Copied", "ተቀድቷል") : t("Copy raw text", "ጽሑፉን ቅዳ")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTestScanResult(null)}
+                        className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  </div>
+                  <pre className="font-mono text-[11px] bg-slate-950 text-emerald-300 rounded-lg p-2.5 whitespace-pre-wrap break-all select-all">
+                    {testScanResult.rawText || "—"}
+                  </pre>
+                  <div className="text-[11px] text-indigo-950 bg-white border border-indigo-100 rounded-lg p-2">
+                    {testScanResult.specs.valid ? (
+                      <div className="space-y-0.5">
+                        <div className="font-bold text-emerald-800">
+                          {t("Would register as:", "የሚመዘገበው እንደ:")}
+                        </div>
+                        <div>
+                          <span className="font-mono font-bold">{testScanResult.specs.serialNumber}</span>
+                          {testScanResult.specs.panelName ? ` · ${testScanResult.specs.panelName}` : ""}
+                          {testScanResult.specs.type ? ` · ${testScanResult.specs.type}` : ""}
+                          {testScanResult.specs.size ? ` · ${testScanResult.specs.size}` : ""}
+                          {testScanResult.specs.manufacturerName ? ` · ${testScanResult.specs.manufacturerName}` : ""}
+                        </div>
+                        {testScanResult.specs.qrProjectName && (
+                          <div className="text-amber-800">
+                            {t(
+                              `QR project name (ignored): ${testScanResult.specs.qrProjectName}`,
+                              `በQR ውስጥ ያለ የፕሮጀክት ስም (አይወሰድም): ${testScanResult.specs.qrProjectName}`
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="font-semibold text-rose-700">
+                        {t(
+                          testScanResult.specs.reasonEn || "Could not decode panel specs from this QR.",
+                          testScanResult.specs.reasonAm || "ከዚህ QR የፓነል መረጃ ማውጣት አልተቻለም።"
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Live Counters */}
@@ -7887,7 +8172,7 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                 batchScanHistory.map((item) => (
                   <div
                     key={item.id}
-                    className="px-3.5 py-2.5 space-y-1"
+                    className="px-3.5 py-2.5 space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -7912,6 +8197,26 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                         {item.timestamp}
                       </span>
                     </div>
+                    {item.rawText && (
+                      <div className="bg-slate-950 text-emerald-300 rounded-lg p-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[9px] font-bold">
+                            {item.detectedFormat}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void copyRawScanText(item.rawText, item.id)}
+                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white text-[9px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            {copiedScanId === item.id ? <Check size={10} /> : <Copy size={10} />}
+                            <span>{copiedScanId === item.id ? t("Copied", "ተቀድቷል") : t("Copy raw text", "ጽሑፉን ቅዳ")}</span>
+                          </button>
+                        </div>
+                        <pre className="font-mono text-[10px] whitespace-pre-wrap break-all select-all">
+                          {item.rawText}
+                        </pre>
+                      </div>
+                    )}
                     {item.notice && (
                       <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
                         {item.notice}
@@ -7922,14 +8227,29 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
               )}
             </div>
 
-            {/* Exact list of registered panel IDs in this batch */}
+            {/* Exact list of registered panel IDs in this batch + Verify batch in Firebase */}
             {batchRegisteredPanels.length > 0 && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2 text-xs">
-                <div className="font-bold text-emerald-900">
-                  {t(
-                    `Registered Panel IDs (${batchRegisteredPanels.length}):`,
-                    `የተመዘገቡ የፓነል IDዎች (${batchRegisteredPanels.length}):`
-                  )}
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-emerald-900">
+                    {t(
+                      `Registered Panel IDs (${batchRegisteredPanels.length}):`,
+                      `የተመዘገቡ የፓነል IDዎች (${batchRegisteredPanels.length}):`
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isVerifyingBatch}
+                    onClick={() => void handleVerifyBatchInFirebase()}
+                    className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle2 size={12} className={isVerifyingBatch ? "animate-pulse" : ""} />
+                    <span>
+                      {isVerifyingBatch
+                        ? t("Verifying...", "በማረጋገጥ ላይ...")
+                        : t("Verify batch in Firebase", "በ Firebase አረጋግጥ")}
+                    </span>
+                  </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
                   {batchRegisteredPanels.map((p) => (
@@ -7943,10 +8263,55 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
                             : "bg-white text-emerald-800 border-emerald-200"
                       }`}
                     >
+                      {p.syncStatus === "failed" ? "✗ " : p.syncStatus === "pending" ? "⏳ " : "✓ "}
                       {p.id}
                     </span>
                   ))}
                 </div>
+                {batchVerification && (
+                  <div
+                    className={`rounded-lg border p-2.5 space-y-1.5 text-[11px] ${
+                      batchVerification.missingIds.length === 0
+                        ? "bg-white border-emerald-300 text-emerald-900"
+                        : "bg-amber-50 border-amber-300 text-amber-950"
+                    }`}
+                  >
+                    <div className="font-bold">
+                      {t(
+                        `${batchVerification.foundIds.length} of ${batchVerification.total} found in Firebase`,
+                        `ከ${batchVerification.total} ውስጥ ${batchVerification.foundIds.length} በFirebase ተገኝተዋል`
+                      )}
+                    </div>
+                    {batchVerification.missingIds.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-rose-800 font-semibold">
+                          {t("Missing from server:", "በሰርቨር ያልተገኙ:")}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {batchVerification.missingIds.map((missingId) => {
+                            const pendingEntry = pendingPanelScans.find((q) => q.panel.id === missingId);
+                            return (
+                              <div
+                                key={missingId}
+                                className="inline-flex items-center gap-1.5 bg-white border border-rose-200 rounded px-2 py-0.5"
+                              >
+                                <span className="font-mono font-bold text-rose-800">{missingId}</span>
+                                <button
+                                  type="button"
+                                  disabled={isSyncingPending}
+                                  onClick={() => void flushPendingPanelScans(pendingEntry)}
+                                  className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                                >
+                                  {t("Retry sync", "እንደገና ላክ")}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -8028,6 +8393,33 @@ export const FormworkManagement: React.FC<FormworkManagementProps> = ({
         expectedType="panel"
         isAmharic={isAmharic}
         continuous={true}
+      />
+
+      {/* --- TEST SCAN MODAL (NO SAVE — DISPLAYS RAW QR + FORMAT + PREVIEW ONLY) --- */}
+      <QrScannerModal
+        isOpen={showTestScanModal}
+        onClose={() => setShowTestScanModal(false)}
+        onScanSuccess={(rawOrPayload) => {
+          const rawText =
+            typeof rawOrPayload === "string"
+              ? rawOrPayload
+              : String(rawOrPayload.raw || rawOrPayload.serialNumber || rawOrPayload.id || "");
+          setTestScanResult({
+            rawText,
+            format: detectQrPayloadFormat(rawText),
+            specs: extractPanelSpecsFromQr(rawText),
+            scannedAt: new Date().toLocaleTimeString(),
+          });
+          setShowTestScanModal(false);
+        }}
+        title={t("Test Scan (No Save)", "ሙከራ ስካን (ምንም አይቀመጥም)")}
+        description={t(
+          "Scan any manufacturer QR/barcode to inspect its exact raw text, format, and decoded preview without saving.",
+          "ምንም ነገር ሳይመዘገብ የአምራቹን QR/ባርኮድ ትክክለኛ ጽሑፍ እና አይነት ለማየት ይቃኙ።"
+        )}
+        expectedType="panel"
+        isAmharic={isAmharic}
+        continuous={false}
       />
 
       {/* --- PRINTABLE A4 QR LABELS FOR REGISTERED PANELS --- */}

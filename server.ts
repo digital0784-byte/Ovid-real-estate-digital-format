@@ -17,6 +17,7 @@ import {
 import { createRateLimiter } from "./src/server/rateLimit";
 import { createWarehouseStoreRouter } from "./src/server/warehouseStoreRouter";
 import { createProcurementRouter } from "./src/server/procurementRouter";
+import { createExportDownloadRouter } from "./src/server/exportDownloadRouter";
 import { fetchUserProfileWithIdToken } from "./src/server/firestoreUserLookup";
 let firebaseConfigJson: any = {};
 try {
@@ -388,7 +389,12 @@ async function startServer() {
 
   // Health check
   app.get("/api/health", (req, res) => {
-    res.json({ status: "ok", time: new Date().toISOString() });
+    res.json({
+      status: "ok",
+      time: new Date().toISOString(),
+      projectId: firebaseConfigJson.projectId || process.env.FIREBASE_PROJECT_ID || "",
+      firestoreDatabaseId: firebaseConfigJson.firestoreDatabaseId || "(default)",
+    });
   });
 
   // TOTP MFA Status Endpoint
@@ -1280,6 +1286,14 @@ Return a JSON object matching this schema exactly. Do NOT return markdown or wra
     }),
   });
   app.use(procurementRouter);
+
+  // Authenticated Temporary Export Download Router (APK / WebView DownloadManager support)
+  const { router: exportDownloadRouter } = createExportDownloadRouter({
+    verifyAppCheck,
+    requireAuth,
+    requireActiveUser,
+  });
+  app.use(exportDownloadRouter);
 
   // Serve static assets or mount Vite dev middleware
   const distPath = path.resolve(process.cwd(), "dist");

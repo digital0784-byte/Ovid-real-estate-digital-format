@@ -13,10 +13,11 @@ export function initAppCheck(): AppCheck | null {
   if (appCheckInstance) return appCheckInstance;
   if (typeof window === "undefined" || !app) return null;
 
-  const siteKey = (import.meta.env.VITE_RECAPTCHA_SITE_KEY || "").trim();
+  const viteEnv = (import.meta as any)?.env || {};
+  const siteKey = (viteEnv.VITE_RECAPTCHA_SITE_KEY || "").trim();
   if (!siteKey) return null;
 
-  const providerType = (import.meta.env.VITE_APPCHECK_PROVIDER || "v3").toLowerCase();
+  const providerType = (viteEnv.VITE_APPCHECK_PROVIDER || "v3").toLowerCase();
   const provider =
     providerType === "enterprise"
       ? new ReCaptchaEnterpriseProvider(siteKey)

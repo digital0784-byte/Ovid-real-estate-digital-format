@@ -15,9 +15,57 @@ import {
 } from "./panelLifeService";
 import type { MasterPanelRecord } from "../data/panelMasterDatabase";
 import type { HardwareScannerTerminator } from "../hooks/useHardwareScanner";
+import {
+  KUMKANG_MANUFACTURER_NAME,
+  KUMKANG_PANEL_CODE_SPECS,
+  isKumkangManufacturerToken,
+  normalizeManufacturerName,
+  parseColonKeyValueLines,
+  parseKumkangFactoryLabel,
+  parseKumkangPanelCode,
+} from "./kumkangPanelDecoder";
 
 export const PENDING_PANEL_SCANS_STORAGE_KEY = "ovid_pending_panel_scans";
 export const HARDWARE_SCANNER_CONFIG_STORAGE_KEY = "ovid_hardware_scanner_config";
+
+export type QrPayloadFormat =
+  | "JSON"
+  | "delimited"
+  | "plain serial"
+  | "URL"
+  | "numeric barcode";
+
+export function detectQrPayloadFormat(rawText: string): QrPayloadFormat {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) return "plain serial";
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return "JSON";
+      }
+    } catch {
+      // fall through
+    }
+  }
+  if (/^https?:\/\//i.test(trimmed) || /\/qr\/panel\//i.test(trimmed)) {
+    return "URL";
+  }
+  if (/^\d{6,}$/.test(trimmed)) {
+    return "numeric barcode";
+  }
+  if (
+    trimmed.includes("|") ||
+    trimmed.includes(";") ||
+    trimmed.includes("=") ||
+    /\n/.test(trimmed) ||
+    /,\s*[^,\s]/.test(trimmed) ||
+    /[A-Za-z]\s*:\s*\S/.test(trimmed)
+  ) {
+    return "delimited";
+  }
+  return "plain serial";
+}
 
 export interface NormalizedScannedPanelCode {
   raw: string;
@@ -152,9 +200,16 @@ export function mapRawTypeToPanelType(rawType?: string, rawCategory?: string): P
     combined.includes("filler") ||
     combined.includes("rocker") ||
     combined.includes("drop head") ||
+    combined.includes("prop head") ||
     combined.includes("lift shaft") ||
     combined.includes("bulkhead") ||
     combined.includes("edge") ||
+    combined.includes("chajja") ||
+    combined.includes("spandrel") ||
+    combined.includes("parapet") ||
+    combined.includes("jamb") ||
+    combined.includes("lintel") ||
+    combined.includes("sunk") ||
     combined.includes("special")
   ) {
     return PanelType.SPECIAL;
@@ -163,34 +218,9 @@ export function mapRawTypeToPanelType(rawType?: string, rawCategory?: string): P
   return undefined;
 }
 
-const CODE_PREFIX_SPECS: Record<string, { type: PanelType; category: string }> = {
-  IWP: { type: PanelType.WALL, category: "Internal Wall Panels" },
-  EWP: { type: PanelType.WALL, category: "External Wall Panels" },
-  EXW: { type: PanelType.WALL, category: "Extend Wall Panels" },
-  WP: { type: PanelType.WALL, category: "Wall Panels" },
-  BS: { type: PanelType.BEAM, category: "Beam Side Panels" },
-  BB: { type: PanelType.BEAM, category: "Beam Bottom Panels" },
-  BP: { type: PanelType.BEAM, category: "Beam Panels" },
-  BEX: { type: PanelType.BEAM, category: "Beam Extension Panels" },
-  SP: { type: PanelType.SLAB, category: "Slab Panels" },
-  SO: { type: PanelType.SOFFIT, category: "Soffit Panels" },
-  DP: { type: PanelType.DECK, category: "Deck Panels" },
-  CP: { type: PanelType.COLUMN, category: "Column Panels" },
-  IC: { type: PanelType.CORNER, category: "Internal Corner Panels" },
-  EC: { type: PanelType.CORNER, category: "External Corner Panels" },
-  KP: { type: PanelType.SPECIAL, category: "Kicker Panels" },
-  CL: { type: PanelType.SPECIAL, category: "Closure Panels" },
-  FP: { type: PanelType.SPECIAL, category: "Filler Panels" },
-  RP: { type: PanelType.SPECIAL, category: "Rocker Panels" },
-  DH: { type: PanelType.SPECIAL, category: "Drop Head Panels" },
-  PH: { type: PanelType.SPECIAL, category: "Prop Head Panels" },
-  DB: { type: PanelType.BEAM, category: "Deck Beam Panels" },
-  ST: { type: PanelType.SPECIAL, category: "Stair Panels" },
-  STF: { type: PanelType.SPECIAL, category: "Stair Formwork Panels" },
-  LS: { type: PanelType.SPECIAL, category: "Lift Shaft Panels" },
-  BH: { type: PanelType.SPECIAL, category: "Bulkhead Panels" },
-  EP: { type: PanelType.SPECIAL, category: "Edge Panels" },
-};
+const CODE_PREFIX_SPECS: Record<string, { type: PanelType; category: string }> = Object.fromEntries(
+  Object.entries(KUMKANG_PANEL_CODE_SPECS).map(([k, v]) => [k, { type: v.type, category: v.category }])
+);
 
 function lookupMasterRecord(
   token: string,
@@ -245,6 +275,12 @@ function parseDelimitedKeyValues(trimmed: string): Record<string, string> | null
     }
   }
 
+  // Format 3: multiline/delimited "KEY: VALUE" sticker labels (e.g. Kumkang Kind tags)
+  const colonKv = parseColonKeyValueLines(trimmed);
+  if (colonKv) {
+    return colonKv;
+  }
+
   return null;
 }
 
@@ -266,13 +302,25 @@ export function normalizeScannedPanelCode(
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const serialCandidate =
         parsed.serialNumber ??
+        parsed.serialNo ??
+        parsed.serial_no ??
         parsed.serial ??
+        parsed.sn ??
         parsed.id ??
         parsed.panelId ??
+        parsed.panel_id ??
         parsed.code ??
         parsed.panelCode ??
+        parsed.panel_code ??
         trimmed;
-      const idVal = parsed.id ?? parsed.panelId ?? parsed.code ?? serialCandidate;
+      const idVal =
+        parsed.id ??
+        parsed.panelId ??
+        parsed.panel_id ??
+        parsed.code ??
+        parsed.panelCode ??
+        parsed.panel_code ??
+        serialCandidate;
       return {
         raw: trimmed,
         serialNumber: String(serialCandidate || "").trim().toUpperCase(),
@@ -287,8 +335,8 @@ export function normalizeScannedPanelCode(
   const kv = parseDelimitedKeyValues(trimmed);
   if (kv) {
     const serialCandidate =
-      kv.serialnumber || kv.serial || kv.sn || kv.id || kv.panelid || kv.code || trimmed;
-    const idVal = kv.id || kv.panelid || kv.code || serialCandidate;
+      kv.serialnumber || kv.serialno || kv.serial || kv.sn || kv.id || kv.panelid || kv.panelcode || kv.code || trimmed;
+    const idVal = kv.id || kv.panelid || kv.panelcode || kv.code || serialCandidate;
     return {
       raw: trimmed,
       serialNumber: String(serialCandidate || "").trim().toUpperCase(),
@@ -306,6 +354,16 @@ export function normalizeScannedPanelCode(
       serialNumber: (master?.serialNumber || extractedId).toUpperCase(),
       idCandidate: extractedId,
       parsed: master ? { ...master } : null,
+    };
+  }
+
+  const factoryLabel = parseKumkangFactoryLabel(trimmed);
+  if (factoryLabel) {
+    return {
+      raw: trimmed,
+      serialNumber: factoryLabel.serialNumber,
+      idCandidate: factoryLabel.serialNumber,
+      parsed: null,
     };
   }
 
@@ -346,53 +404,118 @@ export function extractPanelSpecsFromQr(
     lookupMasterRecord(normalized.serialNumber, existingMasterRecords) ||
     (parsed?.panelCode ? lookupMasterRecord(String(parsed.panelCode), existingMasterRecords) : undefined);
 
-  // 1. JSON or Delimited QR payload containing panel fields
+  // 1. JSON or Delimited QR payload containing panel fields (or Kumkang code inside payload)
   if (parsed) {
     const rawName = String(
-      parsed.panelName ?? parsed.panelname ?? parsed.name ?? parsed.title ?? masterMatch?.panelName ?? ""
+      parsed.panelName ??
+        parsed.panelname ??
+        parsed.panel_name ??
+        parsed.name ??
+        parsed.title ??
+        masterMatch?.panelName ??
+        ""
     ).trim();
     const rawType = String(
-      parsed.panelType ?? parsed.paneltype ?? parsed.type ?? masterMatch?.panelType ?? ""
+      parsed.panelType ??
+        parsed.paneltype ??
+        parsed.panel_type ??
+        parsed.type ??
+        masterMatch?.panelType ??
+        ""
     ).trim();
     const rawCategory = String(
       parsed.category ?? masterMatch?.category ?? ""
     ).trim();
     const rawCode = String(
-      parsed.panelCode ?? parsed.panelcode ?? parsed.code ?? masterMatch?.panelCode ?? ""
+      parsed.panelCode ??
+        parsed.panelcode ??
+        parsed.panel_code ??
+        parsed.code ??
+        masterMatch?.panelCode ??
+        ""
     ).trim();
+
+    const parsedFromCode =
+      (rawCode ? parseKumkangPanelCode(rawCode) : null) ||
+      parseKumkangPanelCode(normalized.serialNumber);
 
     let resolvedType =
       mapRawTypeToPanelType(rawType, rawCategory) ||
-      (masterMatch ? mapRawTypeToPanelType(masterMatch.panelType, masterMatch.category) : undefined);
+      (masterMatch ? mapRawTypeToPanelType(masterMatch.panelType, masterMatch.category) : undefined) ||
+      parsedFromCode?.type;
 
     // Try prefix fallback from panelCode if type wasn't explicitly named
     if (!resolvedType && rawCode) {
-      const codePrefix = rawCode.split("-")[0]?.toUpperCase();
+      const codePrefix = rawCode.split(/[\s\-_/]+/)[0]?.toUpperCase();
       if (codePrefix && CODE_PREFIX_SPECS[codePrefix]) {
         resolvedType = CODE_PREFIX_SPECS[codePrefix].type;
       }
     }
 
-    const widthMm = Number(parsed.widthMm ?? parsed.width ?? masterMatch?.widthMm ?? 0);
-    const heightMm = Number(parsed.heightMm ?? parsed.height ?? masterMatch?.heightMm ?? 0);
+    const widthMm = Number(
+      parsed.widthMm ?? parsed.width_mm ?? parsed.width ?? masterMatch?.widthMm ?? parsedFromCode?.widthMm ?? 0
+    );
+    const heightMm = Number(
+      parsed.heightMm ??
+        parsed.height_mm ??
+        parsed.height ??
+        parsed.lengthMm ??
+        parsed.length_mm ??
+        parsed.length ??
+        masterMatch?.heightMm ??
+        parsedFromCode?.heightMm ??
+        0
+    );
     const rawSize = String(
       parsed.size ??
         parsed.dimensions ??
-        (widthMm > 0 && heightMm > 0 ? `${widthMm}x${heightMm} mm` : masterMatch ? `${masterMatch.widthMm}x${masterMatch.heightMm} mm` : "")
+        parsed.dimension ??
+        parsed.dim ??
+        (widthMm > 0 && heightMm > 0
+          ? `${widthMm}x${heightMm} mm`
+          : masterMatch
+            ? `${masterMatch.widthMm}x${masterMatch.heightMm} mm`
+            : parsedFromCode?.size || "")
     ).trim();
 
-    const parsedWeight = Number(parsed.weightKg ?? parsed.weight ?? parsed.weightkg ?? masterMatch?.weightKg ?? 0);
+    const rawWeightVal = String(
+      parsed.weightKg ?? parsed.weight_kg ?? parsed.weight ?? parsed.weightkg ?? parsed.wt ?? masterMatch?.weightKg ?? ""
+    ).replace(/[^\d.]/g, "");
+    const parsedWeight = Number(rawWeightVal) || parsedFromCode?.weight || 0;
     const parsedArea = Number(
       parsed.areaM2 ??
+        parsed.area_m2 ??
+        parsed.area ??
         parsed.surfaceArea ??
         masterMatch?.areaM2 ??
-        (widthMm > 0 && heightMm > 0 ? (widthMm * heightMm) / 1_000_000 : 0)
+        (widthMm > 0 && heightMm > 0 ? (widthMm * heightMm) / 1_000_000 : parsedFromCode?.surfaceArea || 0)
     );
 
     const panelName =
       rawName ||
+      parsedFromCode?.panelName ||
       (resolvedType && rawSize ? `${resolvedType} (${rawSize})` : "") ||
       (rawCategory && rawSize ? `${rawCategory} ${rawSize}` : "");
+
+    const rawManufacturer = String(
+      parsed.manufacturerName ??
+        parsed.manufacturername ??
+        parsed.manufacturer ??
+        parsed.mfr ??
+        parsed.brand ??
+        parsed.maker ??
+        parsed.vendor ??
+        masterMatch?.manufacturer ??
+        parsedFromCode?.manufacturerName ??
+        ""
+    ).trim();
+
+    const normalizedManufacturer =
+      normalizeManufacturerName(rawManufacturer) ||
+      (isKumkangManufacturerToken(String(parsed.system || "")) ||
+      isKumkangManufacturerToken(normalized.raw)
+        ? KUMKANG_MANUFACTURER_NAME
+        : undefined);
 
     const rawQrProject = String(
       parsed.projectName ??
@@ -412,8 +535,8 @@ export function extractPanelSpecsFromQr(
         serialNumber: normalized.serialNumber,
         preferredId: normalized.idCandidate !== normalized.serialNumber ? normalized.idCandidate : undefined,
         panelName,
-        panelCode: rawCode || undefined,
-        category: rawCategory || undefined,
+        panelCode: rawCode || parsedFromCode?.panelCode || undefined,
+        category: rawCategory || parsedFromCode?.category || undefined,
         type: resolvedType,
         size: rawSize || undefined,
         weight: parsedWeight > 0 ? parsedWeight : undefined,
@@ -421,7 +544,7 @@ export function extractPanelSpecsFromQr(
         bundleNumber: String(parsed.bundleNumber ?? parsed.bundlenumber ?? parsed.bundle ?? "").trim() || undefined,
         // Intentionally ignore QR project/site/location/building/zone/floor — session selection wins.
         qrProjectName: rawQrProject || undefined,
-        manufacturerName: String(parsed.manufacturerName ?? parsed.manufacturer ?? masterMatch?.manufacturer ?? "").trim() || undefined,
+        manufacturerName: normalizedManufacturer,
         barcode: String(parsed.barcode ?? masterMatch?.barcode ?? "").trim() || undefined,
         qrCode: normalized.raw,
         status: (parsed.status as PanelStatus) || PanelStatus.ACTIVE,
@@ -457,34 +580,48 @@ export function extractPanelSpecsFromQr(
     };
   }
 
-  // 3. Structured panel code embedded in QR e.g. "IWP-600x2400-001" or "SP-450x1200"
-  const patternMatch = normalized.serialNumber.match(
-    /^([A-Z]{2,3})-(\d{2,4})X(\d{2,4})(?:-([A-Z0-9-]+))?$/i
-  );
-  if (patternMatch) {
-    const prefix = patternMatch[1].toUpperCase();
-    const width = Number(patternMatch[2]);
-    const height = Number(patternMatch[3]);
-    const spec = CODE_PREFIX_SPECS[prefix];
-    if (spec && width > 0 && height > 0) {
-      const areaM2 = Number(((width * height) / 1_000_000).toFixed(4));
-      const weightKg = Number(Math.max(1.2, areaM2 * 19.8).toFixed(2));
-      const sizeStr = `${width}x${height} mm`;
-      return {
-        valid: true,
-        serialNumber: normalized.serialNumber,
-        panelName: `${spec.category.replace(" Panels", "")} Panel ${sizeStr}`,
-        panelCode: `${prefix}-${width}x${height}`,
-        category: spec.category,
-        type: spec.type,
-        size: sizeStr,
-        weight: weightKg,
-        surfaceArea: areaM2,
-        qrCode: normalized.raw,
-        status: PanelStatus.ACTIVE,
-        source: "code_pattern",
-      };
-    }
+  // 3a. Real Kumkang Kind space-separated factory sticker label, e.g.:
+  // "V1250500021847 AL-WALL RK 600*2450 KUMKANG KIND(EUMSEONG) KINGS TOWER"
+  const factoryLabel = parseKumkangFactoryLabel(normalized.raw);
+  if (factoryLabel) {
+    return {
+      valid: true,
+      serialNumber: factoryLabel.serialNumber,
+      panelName: factoryLabel.panelName,
+      panelCode: factoryLabel.panelCode,
+      category: factoryLabel.category,
+      type: factoryLabel.type,
+      size: factoryLabel.size,
+      weight: factoryLabel.weight,
+      surfaceArea: factoryLabel.surfaceArea,
+      manufacturerName: factoryLabel.manufacturerName,
+      qrProjectName: factoryLabel.qrProjectName, // Informational only — selected session project wins!
+      qrCode: normalized.raw,
+      status: PanelStatus.ACTIVE,
+      source: "code_pattern",
+    };
+  }
+
+  // 3b. Structured Kumkang Kind / aluminum formwork panel code (1D/2D/3D, with or without KK/KUMKANG prefix)
+  const kumkangParsed =
+    parseKumkangPanelCode(normalized.raw) ||
+    parseKumkangPanelCode(normalized.serialNumber);
+  if (kumkangParsed) {
+    return {
+      valid: true,
+      serialNumber: normalized.serialNumber,
+      panelName: kumkangParsed.panelName,
+      panelCode: kumkangParsed.panelCode,
+      category: kumkangParsed.category,
+      type: kumkangParsed.type,
+      size: kumkangParsed.size,
+      weight: kumkangParsed.weight,
+      surfaceArea: kumkangParsed.surfaceArea,
+      manufacturerName: kumkangParsed.manufacturerName,
+      qrCode: normalized.raw,
+      status: PanelStatus.ACTIVE,
+      source: "code_pattern",
+    };
   }
 
   return {

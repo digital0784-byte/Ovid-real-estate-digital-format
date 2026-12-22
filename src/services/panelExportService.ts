@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import QRCode from "qrcode";
 import type { AluminumFormworkPanel } from "../types";
 import type { PendingPanelScanItem } from "./panelScanRegistrationService";
+import { downloadBlobSmart, type SmartDownloadResult } from "../utils/mobileDownload";
 
 export type PanelExportScope = "all" | "filtered" | "last_batch";
 
@@ -94,11 +95,16 @@ export function selectPanelsForExport(
 }
 
 function getPanelRemainingLifePct(panel: AluminumFormworkPanel): string | number {
-  const explicitPct = (panel as any).remainingLifePct ?? (panel as any).remainingLifePercent;
+  const explicitPct =
+    panel.remainingUsefulLifePercent ??
+    (panel as any).remainingLifePct ??
+    (panel as any).remainingLifePercent;
   if (typeof explicitPct === "number" && Number.isFinite(explicitPct)) {
     return Number(explicitPct.toFixed(1));
   }
-  const designCycles = Number((panel as any).designLifeCycles || (panel as any).designCycles || 0);
+  const designCycles = Number(
+    (panel as any).designLifeCycles || (panel as any).designCycles || (panel as any).maxCastingCycles || 0
+  );
   const usedCycles = Number(panel.castingCyclesCount ?? panel.usageCount ?? 0);
   if (designCycles > 0) {
     const pct = Math.max(0, Math.min(100, ((designCycles - usedCycles) / designCycles) * 100));
@@ -188,7 +194,7 @@ export function formatIsoDate(date: Date = new Date()): string {
 export function buildPanelRegisterFilename(
   projectName?: string,
   date: Date = new Date(),
-  ext: "xlsx" | "csv" = "xlsx"
+  ext: "xlsx" | "csv" | "html" | "pdf" = "xlsx"
 ): string {
   const proj = sanitizeFilenameSegment(projectName || "All_Projects");
   return `Panel_Register_${proj}_${formatIsoDate(date)}.${ext}`;
@@ -270,13 +276,37 @@ export function buildPanelExcelWorkbook(
   return wb;
 }
 
+export function buildPanelExcelBlob(
+  panels: AluminumFormworkPanel[],
+  options: PanelExportOptions = {}
+): { blob: Blob; filename: string } {
+  const wb = buildPanelExcelWorkbook(panels, options);
+  const filename = buildPanelRegisterFilename(options.projectName, options.date, "xlsx");
+  const buffer = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+  const blob = new Blob([buffer], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  return { blob, filename };
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  void downloadBlobSmart(blob, filename);
+}
+
+export async function downloadPanelExcelSmart(
+  panels: AluminumFormworkPanel[],
+  options: PanelExportOptions = {}
+): Promise<SmartDownloadResult> {
+  const { blob, filename } = buildPanelExcelBlob(panels, options);
+  return downloadBlobSmart(blob, filename);
+}
+
 export function downloadPanelExcel(
   panels: AluminumFormworkPanel[],
   options: PanelExportOptions = {}
 ): string {
-  const wb = buildPanelExcelWorkbook(panels, options);
-  const filename = buildPanelRegisterFilename(options.projectName, options.date, "xlsx");
-  XLSX.writeFile(wb, filename);
+  const { blob, filename } = buildPanelExcelBlob(panels, options);
+  void downloadBlobSmart(blob, filename);
   return filename;
 }
 
@@ -301,16 +331,17 @@ export function buildPanelCsv(
   return `\uFEFF${lines.join("\r\n")}`;
 }
 
+export async function triggerCsvDownloadSmart(
+  csvContent: string,
+  filename: string
+): Promise<SmartDownloadResult> {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  return downloadBlobSmart(blob, filename);
+}
+
 export function triggerCsvDownload(csvContent: string, filename: string): void {
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void downloadBlobSmart(blob, filename);
 }
 
 export async function generateQrDataUrl(value: string, width = 140): Promise<string> {
@@ -338,4 +369,299 @@ export async function generateQrDataUrlMap(
     })
   );
   return Object.fromEntries(entries);
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export interface PrintableHtmlOptions extends PanelExportOptions {
+  title?: string;
+  includeQrLabels?: boolean;
+  qrMap?: Record<string, string>;
+}
+
+export function buildPanelPrintableHtml(
+  panels: AluminumFormworkPanel[],
+  options: PrintableHtmlOptions = {}
+): string {
+  const rows = buildPanelExportRows(panels, options.pendingMap);
+  const summary = buildPanelExportSummary(panels);
+  const todayStr = formatIsoDate(options.date || new Date());
+  const title = options.title || "Formwork Panel Register Report";
+  const company = String(options.companyName || "").trim();
+  const filters = options.filterSummary || "All records";
+
+  const renderCounts = (items: Array<{ name: string; count: number }>) =>
+    items.length > 0
+      ? items
+          .map(
+            (i) =>
+              `<span class="chip">${escapeHtml(i.name)}: <strong>${escapeHtml(i.count)}</strong></span>`
+          )
+          .join(" ")
+      : `<span class="muted">—</span>`;
+
+  const headerCells = PANEL_EXPORT_HEADERS.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
+  const bodyRows =
+    rows.length === 0
+      ? `<tr><td colspan="${PANEL_EXPORT_HEADERS.length}" class="empty">No panels in this report selection.</td></tr>`
+      : rows
+          .map(
+            (row, idx) =>
+              `<tr class="${idx % 2 === 1 ? "alt" : ""}">${PANEL_EXPORT_HEADERS.map(
+                (h) => `<td>${escapeHtml(row[h])}</td>`
+              ).join("")}</tr>`
+          )
+          .join("");
+
+  const qrSection =
+    options.includeQrLabels && panels.length > 0
+      ? `
+      <section class="qr-section">
+        <div class="qr-header">
+          <div>
+            ${company ? `<div class="company">${escapeHtml(company)}</div>` : ""}
+            <h2>Panel QR Labels Sheet (${panels.length})</h2>
+          </div>
+          <div class="meta">${escapeHtml(todayStr)}</div>
+        </div>
+        <div class="qr-grid">
+          ${panels
+            .map((p) => {
+              const serial = String(p.serialNumber || p.id || "").trim();
+              const img = options.qrMap?.[serial] || "";
+              const loc = [p.location, p.building, p.zone].filter(Boolean).join(" / ");
+              return `
+              <div class="qr-card">
+                <div class="qr-box">${img ? `<img src="${escapeHtml(img)}" alt="QR ${escapeHtml(serial)}" />` : "QR"}</div>
+                <div class="qr-info">
+                  <div class="qr-serial">${escapeHtml(serial)}</div>
+                  <div class="qr-name">${escapeHtml(p.panelName || p.type || "")}</div>
+                  <div class="qr-sub">${escapeHtml(p.type || "")} · ${escapeHtml(p.size || "")}</div>
+                  <div class="qr-loc">${escapeHtml(loc)}</div>
+                </div>
+              </div>`;
+            })
+            .join("")}
+        </div>
+      </section>`
+      : "";
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>${escapeHtml(title)} — ${escapeHtml(todayStr)}</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: "Noto Sans Ethiopic", "Abyssinica SIL", "Nyala", "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    font-size: 12px;
+  }
+  .print-btn {
+    border: 0;
+    background: #0f172a;
+    color: #ffffff;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .doc-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+  }
+  .company {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #475569;
+  }
+  h1 { margin: 2px 0 4px; font-size: 20px; font-weight: 900; }
+  h2 { margin: 2px 0 0; font-size: 16px; font-weight: 900; }
+  .meta { font-size: 11px; color: #334155; text-align: right; line-height: 1.5; }
+  .filters { font-size: 11px; color: #475569; }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+    font-size: 10px;
+  }
+  .summary-box {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 8px 10px;
+    background: #f8fafc;
+  }
+  .summary-title {
+    font-weight: 800;
+    text-transform: uppercase;
+    color: #475569;
+    margin-bottom: 4px;
+  }
+  .chip { display: inline-block; margin-right: 10px; }
+  .muted { color: #94a3b8; }
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9px;
+    line-height: 1.3;
+  }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+  th {
+    background: #0f172a;
+    color: #ffffff;
+    border: 1px solid #334155;
+    padding: 5px 6px;
+    text-align: left;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  td {
+    border: 1px solid #cbd5e1;
+    padding: 4px 6px;
+    vertical-align: top;
+    word-break: break-word;
+  }
+  tr.alt td { background: #f8fafc; }
+  td.empty { text-align: center; padding: 24px; color: #64748b; }
+  .footer {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid #cbd5e1;
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: #64748b;
+  }
+  .qr-section { break-before: page; page-break-before: always; padding-top: 18px; }
+  .qr-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 6px;
+    margin-bottom: 12px;
+  }
+  .qr-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .qr-card {
+    border: 1px solid #94a3b8;
+    border-radius: 6px;
+    padding: 6px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    break-inside: avoid;
+  }
+  .qr-box {
+    width: 56px;
+    height: 56px;
+    flex-shrink: 0;
+    border: 1px solid #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 8px;
+    color: #94a3b8;
+  }
+  .qr-box img { width: 52px; height: 52px; object-fit: contain; }
+  .qr-info { min-width: 0; font-size: 9px; line-height: 1.3; }
+  .qr-serial { font-family: monospace; font-weight: 800; font-size: 10px; }
+  .qr-name { font-weight: 700; }
+  .qr-sub { color: #334155; }
+  .qr-loc { color: #64748b; font-size: 8px; }
+  @media print {
+    body { padding: 0; }
+    .toolbar { display: none !important; }
+    .table-wrap { overflow: visible; }
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <span>Open your browser menu → <strong>Print / Save as PDF</strong> (A4 Landscape) · የአሳሽ ምናሌ → <strong>Print / Save as PDF</strong></span>
+    <button type="button" class="print-btn" onclick="window.print()">Print / Save PDF</button>
+  </div>
+  <header class="doc-header">
+    <div>
+      ${company ? `<div class="company">${escapeHtml(company)}</div>` : ""}
+      <h1>${escapeHtml(title)}</h1>
+      <div class="filters"><strong>Filters:</strong> ${escapeHtml(filters)}</div>
+    </div>
+    <div class="meta">
+      <div><strong>Date:</strong> ${escapeHtml(todayStr)}</div>
+      <div><strong>Total Panels:</strong> ${escapeHtml(summary.total)}</div>
+    </div>
+  </header>
+  <section class="summary-grid">
+    <div class="summary-box">
+      <div class="summary-title">By Type</div>
+      ${renderCounts(summary.byType)}
+    </div>
+    <div class="summary-box">
+      <div class="summary-title">By Status</div>
+      ${renderCounts(summary.byStatus)}
+    </div>
+    <div class="summary-box">
+      <div class="summary-title">By Site</div>
+      ${renderCounts(summary.bySite)}
+    </div>
+  </section>
+  <div class="table-wrap">
+    <table>
+      <thead><tr>${headerCells}</tr></thead>
+      <tbody>${bodyRows}</tbody>
+    </table>
+  </div>
+  <footer class="footer">
+    <span>${company ? `${escapeHtml(company)} — ` : ""}${escapeHtml(title)}</span>
+    <span>Printed: ${escapeHtml(todayStr)} · Records: ${rows.length}</span>
+  </footer>
+  ${qrSection}
+</body>
+</html>`;
+}
+
+export function triggerHtmlReportDownload(htmlContent: string, filename: string): void {
+  const blob = new Blob([htmlContent], { type: "text/html;charset=utf-8;" });
+  void downloadBlobSmart(blob, filename);
 }

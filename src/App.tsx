@@ -62,6 +62,7 @@ import type { HrmSubTab } from "./components/hrm/HrmEnterpriseModule";
 import { resolveBiometricMappingPermissions } from "./services/biometricMappingService";
 import { PWAInstallButton } from "./components/PWAInstallButton";
 import { OfflineIndicator } from "./components/OfflineIndicator";
+import { ExportReadyModal } from "./components/ExportReadyModal";
 import { TabChunkErrorBoundary, TabLoadingFallback } from "./components/TabChunkErrorBoundary";
 
 let lazyChunkGeneration = 0;
@@ -4748,6 +4749,7 @@ export default function App() {
       </AnimatePresence>
 
       <OfflineIndicator isAmharic={isAmharic} />
+      <ExportReadyModal isAmharic={isAmharic} />
 
       {exitHint && (
         <div

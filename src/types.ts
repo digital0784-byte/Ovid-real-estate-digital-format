@@ -655,8 +655,10 @@ export interface AluminumFormworkPanel {
   // Registration & Sync Metadata
   registeredBy?: string;
   registeredByUid?: string;
+  rawQrText?: string;
   syncStatus?: "synced" | "pending" | "failed";
   syncError?: string;
+  verifiedAt?: string;
 }
 
 export interface PanelMovementLog {

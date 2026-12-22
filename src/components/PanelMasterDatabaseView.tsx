@@ -8,11 +8,17 @@ import {
 import {
   buildPanelCsv,
   buildPanelRegisterFilename,
-  downloadPanelExcel,
+  downloadPanelExcelSmart,
   PanelExportScope,
   selectPanelsForExport,
-  triggerCsvDownload,
+  triggerCsvDownloadSmart,
 } from "../services/panelExportService";
+import { downloadPanelPdfSmart } from "../services/panelPdfExport";
+import {
+  openExportReadyModal,
+  shareFileToDevice,
+  type SmartDownloadResult,
+} from "../utils/mobileDownload";
 import { PanelPrintReportModal } from "./PanelPrintReportModal";
 import { BatchQrLabelsModal } from "./BatchQrLabelsModal";
 import {
@@ -48,10 +54,13 @@ import {
   RotateCcw,
   Printer,
   ChevronDown,
+  Copy,
+  Check,
 } from "lucide-react";
 import { DbService } from "../services/db";
 import { MasterDataService } from "../services/masterDataService";
 import {
+  detectQrPayloadFormat,
   PendingPanelScanItem,
   loadPendingPanelScans,
 } from "../services/panelScanRegistrationService";
@@ -191,6 +200,12 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
   const [isPreparingExport, setIsPreparingExport] = useState<boolean>(false);
   const [printReportPanels, setPrintReportPanels] = useState<AluminumFormworkPanel[] | null>(null);
   const [qrLabelsPanels, setQrLabelsPanels] = useState<AluminumFormworkPanel[] | null>(null);
+  const [exportFeedback, setExportFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+    result?: SmartDownloadResult;
+  } | null>(null);
+  const [copiedRawQrId, setCopiedRawQrId] = useState<string | null>(null);
 
   // Local pending queue (from parent prop or localStorage)
   const localPendingList = useMemo<PendingPanelScanItem[]>(() => {
@@ -501,7 +516,7 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
     let allList = mergedPanels;
     if (scope === "all") {
       try {
-        const fetched = await DbService.getFormworkPanels();
+        const fetched = await DbService.getAllFormworkPanelsForExport();
         if (Array.isArray(fetched) && fetched.length > 0) {
           const map = new Map<string, AluminumFormworkPanel>();
           for (const item of localPendingList) {
@@ -538,9 +553,17 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
 
   const handleExportExcel = async () => {
     setIsPreparingExport(true);
+    setExportFeedback(null);
     try {
       const target = await resolvePanelsForScope(exportScope);
-      downloadPanelExcel(target, {
+      if (target.length === 0) {
+        setExportFeedback({
+          type: "error",
+          message: t("No panels available to export to Excel.", "ወደ Excel የሚላክ የተመዘገበ ፓነል የለም።"),
+        });
+        return;
+      }
+      const result = await downloadPanelExcelSmart(target, {
         projectName: activeExportProjectLabel,
         pendingMap,
         companyName,
@@ -551,7 +574,33 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
               ? t(`Last scan batch (${target.length})`, `የመጨረሻው ስካን ባች (${target.length})`)
               : filterSummaryText,
       });
+      setExportFeedback({
+        type: "success",
+        result,
+        message:
+          result.method === "server" || result.method === "bridge"
+            ? t(
+                `Excel ready (${target.length} panels): ${result.filename} — saving to Downloads / File Manager.`,
+                `Excel ተዘጋጅቷል (${target.length} ፓነሎች): ${result.filename} — ወደ File Manager / Downloads በመውረድ ላይ ነው።`
+              )
+            : result.serverError
+              ? t(
+                  `Excel ready (${target.length} panels): ${result.filename} — tap 'Save Options' if download did not start.`,
+                  `Excel ተዘጋጅቷል (${target.length} ፓነሎች): ${result.filename} — ማውረድ ካልጀመረ 'ማውረጃ አማራጮች' የሚለውን ይጫኑ።`
+                )
+              : t(
+                  `Exported ${target.length} panel(s) to Excel: ${result.filename}`,
+                  `${target.length} ፓነሎች ወደ Excel ተልከዋል: ${result.filename}`
+                ),
+      });
       setShowExportMenu(false);
+    } catch (err: any) {
+      setExportFeedback({
+        type: "error",
+        message: String(
+          err?.message || t("Could not create Excel file. Please try again.", "የExcel ፋይል መፍጠር አልተቻለም። እባክዎ እንደገና ይሞክሩ።")
+        ),
+      });
     } finally {
       setIsPreparingExport(false);
     }
@@ -559,11 +608,86 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
 
   const handleExportCsv = async () => {
     setIsPreparingExport(true);
+    setExportFeedback(null);
     try {
       const target = await resolvePanelsForScope(exportScope);
+      if (target.length === 0) {
+        setExportFeedback({
+          type: "error",
+          message: t("No panels available to export to CSV.", "ወደ CSV የሚላክ የተመዘገበ ፓነል የለም።"),
+        });
+        return;
+      }
       const csv = buildPanelCsv(target, { pendingMap });
-      triggerCsvDownload(csv, buildPanelRegisterFilename(activeExportProjectLabel, new Date(), "csv"));
+      const filename = buildPanelRegisterFilename(activeExportProjectLabel, new Date(), "csv");
+      const result = await triggerCsvDownloadSmart(csv, filename);
+      setExportFeedback({
+        type: "success",
+        result,
+        message: t(
+          `Exported ${target.length} panel(s) to CSV: ${result.filename}`,
+          `${target.length} ፓነሎች ወደ CSV ተልከዋል: ${result.filename}`
+        ),
+      });
       setShowExportMenu(false);
+    } catch (err: any) {
+      setExportFeedback({
+        type: "error",
+        message: String(
+          err?.message || t("Could not create CSV file. Please try again.", "የCSV ፋይል መፍጠር አልተቻለም። እባክዎ እንደገና ይሞክሩ።")
+        ),
+      });
+    } finally {
+      setIsPreparingExport(false);
+    }
+  };
+
+  const handleDownloadPdfDirect = async () => {
+    setIsPreparingExport(true);
+    setExportFeedback(null);
+    try {
+      const target = await resolvePanelsForScope(exportScope);
+      if (target.length === 0) {
+        setExportFeedback({
+          type: "error",
+          message: t("No panels available to export to PDF.", "ወደ PDF የሚላክ የተመዘገበ ፓነል የለም።"),
+        });
+        return;
+      }
+      const result = await downloadPanelPdfSmart(target, {
+        projectName: activeExportProjectLabel,
+        pendingMap,
+        companyName,
+        title: t("Formwork Panel Register Report", "የፎርምወርክ ፓነል መዝገብ ሪፖርት"),
+        filterSummary:
+          exportScope === "all"
+            ? t("All registered panels", "ሁሉም የተመዘገቡ ፓነሎች")
+            : exportScope === "last_batch"
+              ? t(`Last scan batch (${target.length})`, `የመጨረሻው ስካን ባች (${target.length})`)
+              : filterSummaryText,
+      });
+      setExportFeedback({
+        type: "success",
+        result,
+        message:
+          result.method === "server" || result.method === "bridge"
+            ? t(
+                `PDF ready (${target.length} panels): ${result.filename} — saving to Downloads / File Manager.`,
+                `PDF ተዘጋጅቷል (${target.length} ፓነሎች): ${result.filename} — ወደ File Manager / Downloads በመውረድ ላይ ነው።`
+              )
+            : t(
+                `PDF ready (${target.length} panels): ${result.filename} — tap 'Save Options' if download did not start.`,
+                `PDF ተዘጋጅቷል (${target.length} ፓነሎች): ${result.filename} — ማውረድ ካልጀመረ 'ማውረጃ አማራጮች' የሚለውን ይጫኑ።`
+              ),
+      });
+      setShowExportMenu(false);
+    } catch (err: any) {
+      setExportFeedback({
+        type: "error",
+        message: String(
+          err?.message || t("Could not create PDF file. Please try again.", "የPDF ፋይል መፍጠር አልተቻለም። እባክዎ እንደገና ይሞክሩ።")
+        ),
+      });
     } finally {
       setIsPreparingExport(false);
     }
@@ -571,10 +695,25 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
 
   const handleOpenPdfReport = async () => {
     setIsPreparingExport(true);
+    setExportFeedback(null);
     try {
       const target = await resolvePanelsForScope(exportScope);
+      if (target.length === 0) {
+        setExportFeedback({
+          type: "error",
+          message: t("No panels available to export to PDF.", "ወደ PDF የሚላክ የተመዘገበ ፓነል የለም።"),
+        });
+        return;
+      }
       setPrintReportPanels(target);
       setShowExportMenu(false);
+    } catch (err: any) {
+      setExportFeedback({
+        type: "error",
+        message: String(
+          err?.message || t("Could not prepare PDF report. Please try again.", "የPDF ሪፖርት ማዘጋጀት አልተቻለም። እባክዎ እንደገና ይሞክሩ።")
+        ),
+      });
     } finally {
       setIsPreparingExport(false);
     }
@@ -582,10 +721,25 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
 
   const handleOpenQrLabels = async () => {
     setIsPreparingExport(true);
+    setExportFeedback(null);
     try {
       const target = await resolvePanelsForScope(exportScope);
+      if (target.length === 0) {
+        setExportFeedback({
+          type: "error",
+          message: t("No panels available to print QR labels.", "QR መለያ ለማተም የተመዘገበ ፓነል የለም።"),
+        });
+        return;
+      }
       setQrLabelsPanels(target);
       setShowExportMenu(false);
+    } catch (err: any) {
+      setExportFeedback({
+        type: "error",
+        message: String(
+          err?.message || t("Could not prepare QR labels.", "የQR መለያዎችን ማዘጋጀት አልተቻለም።")
+        ),
+      });
     } finally {
       setIsPreparingExport(false);
     }
@@ -756,10 +910,10 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200"
           >
             <AlertTriangle size={11} />
-            <span>{t("Failed", "አልተሳካም")}</span>
+            <span>{t("✗ Failed", "✗ አልተሳካም")}</span>
           </span>
           {error && (
-            <p className="text-[10px] text-rose-600 max-w-[180px] truncate" title={error}>
+            <p className="text-[10px] text-rose-600 max-w-[200px] break-words" title={error}>
               {error}
             </p>
           )}
@@ -768,21 +922,56 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
     }
     if (state === "pending") {
       return (
-        <span
-          title={error || t("Pending sync to database", "ወደ ዳታቤዝ ለመላክ በመጠባበቅ ላይ")}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200"
-        >
-          <Clock size={11} />
-          <span>{t("Pending sync", "መላክ በመጠባበቅ ላይ")}</span>
-        </span>
+        <div className="space-y-1">
+          <span
+            title={error || t("Pending sync to database", "ወደ ዳታቤዝ ለመላክ በመጠባበቅ ላይ")}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200"
+          >
+            <Clock size={11} />
+            <span>{t("⏳ Pending", "⏳ በመጠባበቅ ላይ")}</span>
+          </span>
+          {error && (
+            <p className="text-[10px] text-amber-700 max-w-[200px] break-words" title={error}>
+              {error}
+            </p>
+          )}
+        </div>
       );
     }
+    const verifiedTimeLabel = panel.verifiedAt
+      ? new Date(panel.verifiedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      : "";
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-        <CheckCircle2 size={11} />
-        <span>{t("Synced", "ተመሳስሏል")}</span>
-      </span>
+      <div className="space-y-0.5">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <CheckCircle2 size={11} />
+          <span>{t("✓ Verified in Firebase", "✓ በFirebase ተረጋግጧል")}</span>
+        </span>
+        {verifiedTimeLabel && (
+          <p className="text-[10px] font-mono text-emerald-700">{verifiedTimeLabel}</p>
+        )}
+      </div>
     );
+  };
+
+  const handleCopyRawQr = async (rawText: string, idKey: string) => {
+    try {
+      await navigator.clipboard.writeText(rawText);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = rawText;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+    setCopiedRawQrId(idKey);
+    setTimeout(() => setCopiedRawQrId((cur) => (cur === idKey ? null : cur)), 2000);
   };
 
   return (
@@ -1133,6 +1322,26 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
                 <button
                   type="button"
                   disabled={scopedPreviewCount === 0 || isPreparingExport}
+                  onClick={handleExportExcel}
+                  className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-40 text-emerald-900 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileSpreadsheet size={13} className="text-emerald-700" />
+                  <span>{isPreparingExport ? t("Preparing...", "በማዘጋጀት ላይ...") : "Excel (.xlsx)"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={scopedPreviewCount === 0 || isPreparingExport}
+                  onClick={handleDownloadPdfDirect}
+                  className="px-3 py-1.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-900 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download size={13} className="text-rose-700" />
+                  <span>{isPreparingExport ? t("Preparing...", "በማዘጋጀት ላይ...") : "PDF (.pdf)"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={scopedPreviewCount === 0 || isPreparingExport}
                   onClick={handleOpenQrLabels}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
@@ -1152,7 +1361,7 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
                   </button>
 
                   {showExportMenu && (
-                    <div className="absolute right-0 mt-2 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 space-y-3 z-40">
+                    <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-2xl shadow-xl p-3 space-y-3 z-40">
                       <div className="space-y-1.5">
                         <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">
                           {t("Export Scope", "የወጪ ወሰን")}
@@ -1228,16 +1437,31 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
 
                         <button
                           type="button"
-                          disabled={isPreparingExport}
-                          onClick={handleOpenPdfReport}
+                          disabled={scopedPreviewCount === 0 || isPreparingExport}
+                          onClick={handleDownloadPdfDirect}
                           className="w-full px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-900 text-xs font-bold flex items-center justify-between cursor-pointer"
                         >
                           <span className="flex items-center gap-2">
-                            <Printer size={14} />
-                            <span>{t("PDF Report (A4)", "PDF ሪፖርት (A4)")}</span>
+                            <Download size={14} />
+                            <span>{t("Download PDF (.pdf)", "PDF አውርድ (.pdf)")}</span>
                           </span>
                           <span className="text-[10px] font-semibold text-rose-700">
-                            {t("Landscape", "አግድም")}
+                            {t("File Manager", "File Manager")}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isPreparingExport}
+                          onClick={handleOpenPdfReport}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-800 text-xs font-bold flex items-center justify-between cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Printer size={14} />
+                            <span>{t("PDF Preview / QR / Print", "PDF ቅድመ እይታ / QR / አትም")}</span>
+                          </span>
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            A4
                           </span>
                         </button>
 
@@ -1260,6 +1484,64 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
               </div>
             </div>
           </div>
+
+          {exportFeedback && (
+            <div
+              className={`rounded-xl p-3 text-xs flex flex-wrap items-center justify-between gap-2 border ${
+                exportFeedback.type === "success"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                  : "bg-rose-50 border-rose-200 text-rose-800"
+              }`}
+            >
+              <span className="flex items-center gap-2 font-semibold min-w-0">
+                {exportFeedback.type === "success" ? <CheckCircle2 size={15} className="shrink-0" /> : <AlertTriangle size={15} className="shrink-0" />}
+                <span className="break-all">{exportFeedback.message}</span>
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {exportFeedback.result?.downloadUrl && (
+                  <a
+                    href={exportFeedback.result.downloadUrl}
+                    download={exportFeedback.result.filename}
+                    rel="noopener"
+                    className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold"
+                  >
+                    {t("Download Again", "እንደገና አውርድ")}
+                  </a>
+                )}
+                {exportFeedback.result?.canShare && exportFeedback.result?.blob && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void shareFileToDevice(
+                        exportFeedback.result!.blob,
+                        exportFeedback.result!.filename
+                      )
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    {t("Save / Share", "አስቀምጥ / አጋራ")}
+                  </button>
+                )}
+                {exportFeedback.result && (
+                  <button
+                    type="button"
+                    onClick={() => openExportReadyModal(exportFeedback.result!)}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 text-[11px] font-bold cursor-pointer"
+                  >
+                    {t("Save Options", "ማውረጃ አማራጮች")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setExportFeedback(null)}
+                  className="p-1 rounded hover:bg-black/5 cursor-pointer"
+                  aria-label={t("Dismiss", "ዝጋ")}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+          )}
 
           {loadError && (
             <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl p-3 text-xs flex items-center gap-2">
@@ -1881,6 +2163,39 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
               <div className="p-3 bg-slate-50 rounded-xl"><span className="block text-slate-400 font-bold text-[10px]">{t("Registered by", "ያስመዘገበው")}</span><span className="font-bold">{activePanel.registeredBy || "—"}</span></div>
               <div className="p-3 bg-slate-50 rounded-xl"><span className="block text-slate-400 font-bold text-[10px]">{t("Sync", "ማመሳሰል")}</span>{renderSyncBadge(activePanel)}</div>
             </div>
+            {(() => {
+              const rawQr = String(activePanel.rawQrText || activePanel.qrCode || activePanel.serialNumber || "");
+              const format = detectQrPayloadFormat(rawQr);
+              return (
+                <div className="p-3 bg-slate-900 text-slate-100 rounded-xl space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        {t("Raw QR / Barcode text", "ዋናው የQR / ባርኮድ ጽሑፍ")}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-700 text-amber-300 font-mono text-[10px] font-bold">
+                        {format}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyRawQr(rawQr, activePanel.id)}
+                      className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedRawQrId === activePanel.id ? <Check size={11} /> : <Copy size={11} />}
+                      <span>
+                        {copiedRawQrId === activePanel.id
+                          ? t("Copied", "ተቀድቷል")
+                          : t("Copy raw text", "ጽሑፉን ቅዳ")}
+                      </span>
+                    </button>
+                  </div>
+                  <pre className="font-mono text-[11px] bg-slate-950 border border-slate-700 rounded-lg p-2.5 whitespace-pre-wrap break-all text-emerald-300 select-all">
+                    {rawQr || "—"}
+                  </pre>
+                </div>
+              );
+            })()}
             <div className="flex justify-end">
               <button type="button" onClick={() => setActivePanel(null)} className="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold cursor-pointer">
                 {t("Close", "ዝጋ")}
@@ -1927,6 +2242,7 @@ export const PanelMasterDatabaseView: React.FC<PanelMasterDatabaseViewProps> = (
           panels={printReportPanels}
           pendingMap={pendingMap}
           companyName={companyName}
+          projectName={activeExportProjectLabel}
           filterSummary={
             exportScope === "all"
               ? t("All registered panels", "ሁሉም የተመዘገቡ ፓነሎች")
