@@ -65,6 +65,12 @@ service firebase.storage {
                       isDocument() && isValidSize(25 * 1024 * 1024);
     }
 
+    // Strictly restricted medical documents (HR Manager, HR, Director, Super Admin ONLY)
+    match /hrm/employees/{employeeId}/medical/{fileName} {
+      allow read, write: if hasAnyRole(['Super Admin', 'Head Office', 'Director', 'Directory', 'HR Manager', 'HR']) &&
+                            isDocument() && isValidSize(15 * 1024 * 1024);
+    }
+
     match /hrm/employees/{employeeId}/{fileName} {
       allow read: if isApproved();
       allow write: if hasAnyRole(['Super Admin', 'Head Office', 'Director', 'Directory', 'HR Manager', 'HR', 'Project Manager']) &&

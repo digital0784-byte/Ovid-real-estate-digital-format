@@ -2544,5 +2544,245 @@ service cloud.firestore {
         incoming().requestId is string && incoming().requestId.size() > 0;
       allow update, delete: if false;
     }
+
+    // ==========================================
+    // 26. ENTERPRISE HRM EXTENSION COLLECTIONS
+    // ==========================================
+    function getHrmAssignedRole() {
+      return isSignedIn() && exists(/databases/$(database)/documents/hrmRoleAssignments/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/hrmRoleAssignments/$(request.auth.uid)).data.active == true
+        ? get(/databases/$(database)/documents/hrmRoleAssignments/$(request.auth.uid)).data.hrRole
+        : '';
+    }
+
+    function isHrmEnterpriseAdmin() {
+      return isDirectorOrAdmin() || isStrictHrManagerRole() || getHrmAssignedRole() in ['Super Administrator', 'HR Manager'];
+    }
+
+    function isHrmStaffRole() {
+      return isHrmEnterpriseAdmin() || isHRManager() || getHrmAssignedRole() in [
+        'HR Officer', 'Recruitment Officer', 'Payroll Officer', 'Training Officer'
+      ];
+    }
+
+    function isHrmAuditorOrManagement() {
+      return isHrmStaffRole() || isAuditor() || isHrmWorkflowApprover() || getHrmAssignedRole() in [
+        'HR Auditor', 'Department Head', 'Supervisor'
+      ];
+    }
+
+    // 26.1 hrmRoleAssignments (Granular HR roles — strictly prevents self-elevation)
+    match /hrmRoleAssignments/{uid} {
+      allow get: if isValidId(uid) && isApprovedUser() && (
+        uid == request.auth.uid || isHrmEnterpriseAdmin() || isAuditor()
+      );
+      allow list: if isHrmEnterpriseAdmin() || isHRManager() || isAuditor() || (
+        isApprovedUser() && resource.data.userId == request.auth.uid
+      );
+      allow create, update: if isValidId(uid) && isHrmEnterpriseAdmin() && mfaSafe() &&
+        incoming().userId == uid &&
+        incoming().hrRole in [
+          'Super Administrator', 'HR Manager', 'HR Officer', 'Recruitment Officer',
+          'Payroll Officer', 'Training Officer', 'Department Head', 'Supervisor', 'Employee', 'HR Auditor'
+        ];
+      allow delete: if isValidId(uid) && isDirectorOrAdmin() && mfaSafe();
+    }
+
+    // 26.2 hrmLifecycleEvents (Onboarding, probation, contracts, promotion, transfer, exit history)
+    match /hrmLifecycleEvents/{eventId} {
+      allow read: if isHrmAuditorOrManagement();
+      allow create, update: if isValidId(eventId) && (isHrmStaffRole() || isHrmEnterpriseAdmin()) && mfaSafe() &&
+        incoming().workerId is string && incoming().workerId.size() >= 1 && incoming().workerId.size() <= 128 &&
+        incoming().employeeName is string && incoming().employeeName.size() >= 1 && incoming().employeeName.size() <= 200;
+      allow delete: if isValidId(eventId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    // 26.3 hrmDocuments (Strict Medical / Restricted isolation + Employee approved-doc self-service)
+    match /hrmDocuments/{docId} {
+      allow get, list: if (
+        // Medical & restricted docs strictly isolated to HR Manager / HR / Director / Super Admin
+        (('isMedical' in resource.data && resource.data.isMedical == true) ||
+          ('restricted' in resource.data && resource.data.restricted == true))
+          ? (isHrmEnterpriseAdmin() || isHRManager())
+          : (
+              isHrmStaffRole() || isAuditor() || (
+                isApprovedUser() &&
+                ('workerUserId' in resource.data && resource.data.workerUserId == request.auth.uid) &&
+                ('visibleToEmployee' in resource.data && resource.data.visibleToEmployee == true)
+              )
+            )
+      );
+      allow create, update: if isValidId(docId) && mfaSafe() &&
+        incoming().workerId is string && incoming().workerId.size() >= 1 && incoming().workerId.size() <= 128 &&
+        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 200 &&
+        (
+          (('isMedical' in incoming() && incoming().isMedical == true) ||
+            ('restricted' in incoming() && incoming().restricted == true))
+            ? (isHrmEnterpriseAdmin() || isHRManager())
+            : isHrmStaffRole()
+        );
+      allow delete: if isValidId(docId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    // 26.4 Performance Management
+    match /hrmPerformanceTemplates/{templateId} {
+      allow read: if isHrmAuditorOrManagement();
+      allow create, update, delete: if isValidId(templateId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    match /hrmKpis/{kpiId} {
+      allow read: if isHrmAuditorOrManagement();
+      allow create, update: if isValidId(kpiId) && isHrmAuditorOrManagement() && !isAuditor() && mfaSafe() &&
+        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 200;
+      allow delete: if isValidId(kpiId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    match /hrmPerformanceEvaluations/{evalId} {
+      allow read: if isHrmAuditorOrManagement() || (
+        isApprovedUser() && ('workerUserId' in resource.data && resource.data.workerUserId == request.auth.uid)
+      );
+      allow create, update: if isValidId(evalId) && isHrmAuditorOrManagement() && !isAuditor() && mfaSafe() &&
+        incoming().workerId is string && incoming().workerId.size() >= 1 && incoming().workerId.size() <= 128 &&
+        incoming().finalScore is number && incoming().finalScore >= 0 && incoming().finalScore <= 100;
+      allow delete: if isValidId(evalId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    // 26.5 Training & Development
+    match /hrmTrainingNeeds/{needId} {
+      allow read: if isHrmAuditorOrManagement();
+      allow create, update: if isValidId(needId) && isApprovedUser() && !isAuditor() && mfaSafe();
+      allow delete: if isValidId(needId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    match /hrmTrainingPrograms/{programId} {
+      allow read: if isApprovedUser();
+      allow create, update: if isValidId(programId) && (isHrmStaffRole() || isHrmEnterpriseAdmin() || isProjectManager()) && mfaSafe() &&
+        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 200 &&
+        (!('enrolledWorkerIds' in incoming()) || incoming().enrolledWorkerIds.size() <= 200) &&
+        (!('attendedWorkerIds' in incoming()) || incoming().attendedWorkerIds.size() <= 200);
+      allow delete: if isValidId(programId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    match /hrmSkillsInventory/{skillId} {
+      allow read: if isHrmAuditorOrManagement() || (
+        isApprovedUser() && ('workerId' in resource.data && resource.data.workerId == request.auth.uid)
+      );
+      allow create, update: if isValidId(skillId) && (isHrmStaffRole() || isHrmEnterpriseAdmin()) && mfaSafe();
+      allow delete: if isValidId(skillId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    // 26.6 Benefits & Employee Welfare
+    match /hrmBenefitPlans/{planId} {
+      allow read: if isApprovedUser();
+      allow create, update: if isValidId(planId) && (isHrmEnterpriseAdmin() || isFinanceManager() || isHRManager()) && mfaSafe();
+      allow delete: if isValidId(planId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    match /hrmBenefitEnrollments/{enrollId} {
+      allow read: if isHrmStaffRole() || isFinanceStaff() || isAuditor() || (
+        isApprovedUser() && ('workerUserId' in resource.data && resource.data.workerUserId == request.auth.uid)
+      );
+      allow create, update: if isValidId(enrollId) && (isHrmStaffRole() || isFinanceManager()) && mfaSafe();
+      allow delete: if isValidId(enrollId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    match /hrmBenefitClaims/{claimId} {
+      allow read: if isHrmStaffRole() || isFinanceStaff() || isAuditor() || (
+        isApprovedUser() && ('workerUserId' in resource.data && resource.data.workerUserId == request.auth.uid)
+      );
+      allow create: if isValidId(claimId) && isApprovedUser() &&
+        incoming().amount is number && incoming().amount > 0 && (
+          isHrmStaffRole() || isFinanceManager() ||
+          (('createdByUid' in incoming()) && incoming().createdByUid == request.auth.uid && incoming().status == 'Pending')
+        );
+      allow update: if isValidId(claimId) && (isHrmStaffRole() || isFinanceManager()) && mfaSafe();
+      allow delete: if isValidId(claimId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    // 26.7 Disciplinary & Grievance Management (STRICTLY CONFIDENTIAL)
+    match /hrmDisciplinaryCases/{caseId} {
+      allow read: if isHrmEnterpriseAdmin() || isHRManager() || isAuditor() || getHrmAssignedRole() == 'HR Auditor';
+      allow create: if isValidId(caseId) && isApprovedUser() && mfaSafe() &&
+        incoming().confidential == true &&
+        incoming().description is string && incoming().description.size() >= 1 && incoming().description.size() <= 4000 &&
+        (isHrmEnterpriseAdmin() || isHRManager() || isHrmWorkflowApprover() || incoming().reporterUid == request.auth.uid);
+      allow update: if isValidId(caseId) && (isHrmEnterpriseAdmin() || isHRManager()) && mfaSafe() &&
+        incoming().confidential == true;
+      allow delete: if isValidId(caseId) && isDirectorOrAdmin() && mfaSafe();
+    }
+
+    // 26.8 Employee Self-Service Requests (Strict ownership isolation)
+    match /hrmSelfServiceRequests/{reqId} {
+      allow read: if isHrmStaffRole() || isAuditor() || (
+        isApprovedUser() && ('userId' in resource.data && resource.data.userId == request.auth.uid)
+      );
+      allow create: if isValidId(reqId) && isApprovedUser() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'Pending' &&
+        incoming().subject is string && incoming().subject.size() >= 1 && incoming().subject.size() <= 200;
+      allow update: if isValidId(reqId) && (isHrmStaffRole() || isHrmEnterpriseAdmin()) && mfaSafe();
+      allow delete: if isValidId(reqId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    // 26.9 Organization & Manpower Planning
+    match /hrmOrgUnits/{unitId} {
+      allow read: if isApprovedUser();
+      allow create, update: if isValidId(unitId) && (isHrmEnterpriseAdmin() || isHRManager()) && mfaSafe();
+      allow delete: if isValidId(unitId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    match /hrmJobPositions/{posId} {
+      allow read: if isApprovedUser();
+      allow create, update: if isValidId(posId) && (isHrmEnterpriseAdmin() || isHRManager()) && mfaSafe();
+      allow delete: if isValidId(posId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    // 26.10 Exit & Retirement Management
+    match /hrmExitCases/{exitId} {
+      allow read: if isHrmAuditorOrManagement() || isFinanceStaff() || (
+        isApprovedUser() && ('workerUserId' in resource.data && resource.data.workerUserId == request.auth.uid)
+      );
+      allow create: if isValidId(exitId) && isApprovedUser() && mfaSafe() && (
+        isHrmStaffRole() || isHrmEnterpriseAdmin() ||
+        (('createdByUid' in incoming()) && incoming().createdByUid == request.auth.uid)
+      );
+      allow update: if isValidId(exitId) && (isHrmStaffRole() || isHrmEnterpriseAdmin() || isFinanceManager() || isOperationManager()) && mfaSafe();
+      allow delete: if isValidId(exitId) && isDirectorOrAdmin() && mfaSafe();
+    }
+
+    // 26.11 Configurable Multi-Level Approval Workflows
+    match /hrmWorkflowConfigs/{cfgId} {
+      allow read: if isApprovedUser();
+      allow create, update, delete: if isValidId(cfgId) && isHrmEnterpriseAdmin() && mfaSafe();
+    }
+
+    match /hrmApprovalRequests/{reqId} {
+      allow read: if isHrmAuditorOrManagement() || (
+        isApprovedUser() && ('requesterUid' in resource.data && resource.data.requesterUid == request.auth.uid)
+      );
+      allow create: if isValidId(reqId) && isApprovedUser() &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'Pending';
+      allow update: if isValidId(reqId) && (isHrmAuditorOrManagement() && !isAuditor()) && mfaSafe();
+      allow delete: if isValidId(reqId) && isDirectorOrAdmin() && mfaSafe();
+    }
+
+    // 26.12 Configurable Effective-Dated Ethiopian HR Compliance Rules
+    match /hrmComplianceRules/{ruleId} {
+      allow read: if isApprovedUser();
+      allow create, update: if isValidId(ruleId) && isHrmEnterpriseAdmin() && mfaSafe() &&
+        incoming().effectiveFrom is string && incoming().effectiveFrom.size() == 10;
+      allow delete: if isValidId(ruleId) && isDirectorOrAdmin() && mfaSafe();
+    }
+
+    // 26.13 Immutable HR Audit Trail
+    match /hrmAuditLogs/{logId} {
+      allow read: if isHrmEnterpriseAdmin() || isHRManager() || isAuditor() || getHrmAssignedRole() == 'HR Auditor';
+      allow create: if isValidId(logId) && isApprovedUser() &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().action is string && incoming().action.size() >= 1 && incoming().action.size() <= 120 &&
+        incoming().summary is string && incoming().summary.size() >= 1 && incoming().summary.size() <= 1000;
+      allow update, delete: if false;
+    }
   }
 }

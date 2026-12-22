@@ -95,6 +95,8 @@ import {
   suspendEmployeeBiometricEnrollment,
 } from "../../services/biometricMappingService";
 import { EmployeeBiometricMappingModule } from "./EmployeeBiometricMappingModule";
+import { HrmEnterpriseSuiteBridge, HrmEnterpriseBridgeTab } from "./HrmEnterpriseSuiteBridge";
+import { BarChart3, BookOpen, GitPullRequest, HeartHandshake, Network, UserCircle2 } from "lucide-react";
 import {
   buildMaskedPreview,
   decryptSensitiveText,
@@ -170,7 +172,14 @@ export type HrmSubTab =
   | "biometric-mapping"
   | "attendance"
   | "payroll"
-  | "reports";
+  | "reports"
+  | "lifecycle-docs"
+  | "performance-training"
+  | "benefits-discipline"
+  | "org-exit"
+  | "workflows-compliance"
+  | "self-service"
+  | "analytics-ai";
 type HrmReportKind =
   | "manpower"
   | "recruitment-project-dept"
@@ -3117,6 +3126,41 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
               id: "reports",
               label: isAmharic ? "የHRM ሪፖርቶች እና ማውጫ" : "HRM Reports & Exports",
               icon: FileSpreadsheet,
+            },
+            {
+              id: "lifecycle-docs",
+              label: isAmharic ? "የሥራ ታሪክ እና ሰነዶች" : "Lifecycle & Docs",
+              icon: History,
+            },
+            {
+              id: "performance-training",
+              label: isAmharic ? "አፈፃፀም እና ስልጠና" : "Performance & Training",
+              icon: BookOpen,
+            },
+            {
+              id: "benefits-discipline",
+              label: isAmharic ? "ጥቅማጥቅም እና ዲሲፕሊን" : "Benefits & Discipline",
+              icon: HeartHandshake,
+            },
+            {
+              id: "org-exit",
+              label: isAmharic ? "መዋቅር እና ስንብት" : "Org & Exit",
+              icon: Network,
+            },
+            {
+              id: "workflows-compliance",
+              label: isAmharic ? "ፈቃድ፣ ህግ እና ኦዲት" : "Workflows & Compliance",
+              icon: GitPullRequest,
+            },
+            {
+              id: "analytics-ai",
+              label: isAmharic ? "ትንታኔ እና AI አማካሪ" : "Analytics & AI",
+              icon: BarChart3,
+            },
+            {
+              id: "self-service",
+              label: isAmharic ? "የሠራተኛ ራስ-አገልግሎት" : "Self-Service Portal",
+              icon: UserCircle2,
             },
           ] as { id: HrmSubTab; label: string; icon: any }[]
         )
@@ -8953,6 +8997,32 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
           onAddAttendance={onAddAttendance}
           onUpdateWorker={onUpdateWorker}
           onLogAction={onLogAction}
+        />
+      )}
+
+      {(activeTab === "lifecycle-docs" ||
+        activeTab === "performance-training" ||
+        activeTab === "benefits-discipline" ||
+        activeTab === "org-exit" ||
+        activeTab === "workflows-compliance" ||
+        activeTab === "self-service" ||
+        activeTab === "analytics-ai") && (
+        <HrmEnterpriseSuiteBridge
+          tab={activeTab as HrmEnterpriseBridgeTab}
+          isAmharic={isAmharic}
+          currentUserRole={currentUserRole}
+          actorUid={actorUid}
+          actorName={actorName}
+          actorEmail={currentUserProfile?.email}
+          workers={workers}
+          attendance={attendance}
+          leaveRequests={leaveRequests}
+          overtimeRequests={overtimeRequests}
+          payrollRuns={payrollRuns}
+          personalPayslips={personalPayslips}
+          loans={loans}
+          systemUsers={systemUsers}
+          onNotify={(type, text) => setBanner({ type, text })}
         />
       )}
 

@@ -927,7 +927,14 @@ export type HrmNavigationSubTab =
   | "biometric-mapping"
   | "attendance"
   | "payroll"
-  | "reports";
+  | "reports"
+  | "lifecycle-docs"
+  | "performance-training"
+  | "benefits-discipline"
+  | "org-exit"
+  | "workflows-compliance"
+  | "self-service"
+  | "analytics-ai";
 
 export function canAccessHrmSubTab(
   role: UserRole | string | null | undefined,
@@ -939,10 +946,17 @@ export function canAccessHrmSubTab(
   switch (subTab) {
     case "dashboard":
     case "attendance":
+    case "self-service":
       return true;
     case "recruitment":
     case "employees":
     case "reports":
+    case "lifecycle-docs":
+    case "performance-training":
+    case "benefits-discipline":
+    case "org-exit":
+    case "workflows-compliance":
+    case "analytics-ai":
       return !perms.isEmployee;
     case "biometric-mapping":
       return biometricPerms.canView;

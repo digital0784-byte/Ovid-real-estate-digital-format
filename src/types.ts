@@ -5827,6 +5827,8 @@ export interface ProcurementAuditLogRecord {
   serverReceivedAt?: string;
 }
 
+export * from "./types/hrmEnterprise";
+
 
 
 

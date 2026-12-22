@@ -18,6 +18,7 @@ import { createRateLimiter } from "./src/server/rateLimit";
 import { createWarehouseStoreRouter } from "./src/server/warehouseStoreRouter";
 import { createProcurementRouter } from "./src/server/procurementRouter";
 import { createExportDownloadRouter } from "./src/server/exportDownloadRouter";
+import { createHrAiRouter } from "./src/server/hrAiRouter";
 import { fetchUserProfileWithIdToken } from "./src/server/firestoreUserLookup";
 let firebaseConfigJson: any = {};
 try {
@@ -1294,6 +1295,18 @@ Return a JSON object matching this schema exactly. Do NOT return markdown or wra
     requireActiveUser,
   });
   app.use(exportDownloadRouter);
+
+  // Advisory AI-Powered HR Assistant Router (no autonomous HR decisions, zero PII)
+  const { router: hrAiRouter } = createHrAiRouter({
+    verifyAppCheck,
+    requireAuth,
+    requireActiveUser,
+    getProjectConfig: () => ({
+      projectId: firebaseConfigJson.projectId || process.env.FIREBASE_PROJECT_ID || "digital-construction-erp",
+      databaseId: firebaseConfigJson.firestoreDatabaseId || "(default)",
+    }),
+  });
+  app.use(hrAiRouter);
 
   // Serve static assets or mount Vite dev middleware
   const distPath = path.resolve(process.cwd(), "dist");
