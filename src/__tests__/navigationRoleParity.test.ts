@@ -17,6 +17,8 @@ import {
   getAllowedEnterpriseSubTabs,
   canAccessHrmSubTab,
   canAccessAttendanceSubTab,
+  isSelfServiceOnlyHrmRole,
+  HRM_MANAGEMENT_AND_AUDIT_ROLES,
   HrmNavigationSubTab,
   AttendanceSubTabId,
 } from "../config/navigationAccess";
@@ -221,28 +223,58 @@ describe("Horizontal vs Vertical Navigation Role Parity", () => {
     expect(canAccessEnterpriseErpSubTab(UserRole.WAREHOUSE_MANAGER, "aiRisks")).toBe(false);
   });
 
-  it("restricts HRM horizontal sub-tabs strictly by role permissions", () => {
+  it("restricts HRM horizontal sub-tabs strictly to Self-Service Portal for non-HR/non-management roles", () => {
+    const adminAndHrSubTabs: HrmNavigationSubTab[] = [
+      "dashboard",
+      "attendance",
+      "recruitment",
+      "employees",
+      "transfers-promotions",
+      "reports",
+      "payroll",
+      "lifecycle-docs",
+      "performance-training",
+      "benefits-discipline",
+      "org-exit",
+      "workflows-compliance",
+      "analytics-ai",
+    ];
+
     for (const role of Object.values(UserRole)) {
       const hrmPerms = resolveHrmPermissions(role);
       const bioPerms = resolveBiometricMappingPermissions(role);
+      const selfServiceOnly = isSelfServiceOnlyHrmRole(role);
 
-      expect(canAccessHrmSubTab(role, "dashboard")).toBe(true);
-      expect(canAccessHrmSubTab(role, "attendance")).toBe(true);
-      expect(canAccessHrmSubTab(role, "recruitment")).toBe(!hrmPerms.isEmployee);
-      expect(canAccessHrmSubTab(role, "employees")).toBe(!hrmPerms.isEmployee);
-      expect(canAccessHrmSubTab(role, "reports")).toBe(!hrmPerms.isEmployee);
+      // Every valid system role can open hrmEnterprise and see their own Self-Service Portal
+      expect(hasTabAccess(role, "hrmEnterprise")).toBe(true);
+      expect(canAccessHrmSubTab(role, "self-service")).toBe(true);
       expect(canAccessHrmSubTab(role, "biometric-mapping")).toBe(bioPerms.canView);
-      expect(canAccessHrmSubTab(role, "payroll")).toBe(
-        hrmPerms.canViewPayrollAmounts || hrmPerms.isEmployee
-      );
+
+      if (selfServiceOnly) {
+        for (const sub of adminAndHrSubTabs) {
+          expect(canAccessHrmSubTab(role, sub)).toBe(false);
+        }
+      } else {
+        expect(HRM_MANAGEMENT_AND_AUDIT_ROLES.has(role)).toBe(true);
+        expect(canAccessHrmSubTab(role, "dashboard")).toBe(true);
+        expect(canAccessHrmSubTab(role, "attendance")).toBe(true);
+        expect(canAccessHrmSubTab(role, "recruitment")).toBe(!hrmPerms.isEmployee);
+        expect(canAccessHrmSubTab(role, "employees")).toBe(!hrmPerms.isEmployee);
+        expect(canAccessHrmSubTab(role, "reports")).toBe(!hrmPerms.isEmployee);
+        expect(canAccessHrmSubTab(role, "payroll")).toBe(
+          hrmPerms.canViewPayrollAmounts || hrmPerms.isEmployee
+        );
+      }
     }
 
     // Worker / Employee self-service boundaries
+    expect(canAccessHrmSubTab(UserRole.WORKER, "self-service")).toBe(true);
+    expect(canAccessHrmSubTab(UserRole.WORKER, "dashboard")).toBe(false);
     expect(canAccessHrmSubTab(UserRole.WORKER, "recruitment")).toBe(false);
     expect(canAccessHrmSubTab(UserRole.WORKER, "employees")).toBe(false);
     expect(canAccessHrmSubTab(UserRole.WORKER, "reports")).toBe(false);
     expect(canAccessHrmSubTab(UserRole.WORKER, "biometric-mapping")).toBe(false);
-    expect(canAccessHrmSubTab(UserRole.WORKER, "payroll")).toBe(true);
+    expect(canAccessHrmSubTab(UserRole.WORKER, "payroll")).toBe(false);
 
     // Section Head / Office Manager cannot access full payroll runs tab
     expect(canAccessHrmSubTab(UserRole.SECTION_HEAD, "payroll")).toBe(false);

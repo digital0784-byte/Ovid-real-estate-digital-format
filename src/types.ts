@@ -3818,6 +3818,7 @@ export interface LeaveRequestRecord {
   totalDays: number;
   reason: string;
   status: "Pending Section Head" | "Pending HR Manager" | "Approved" | "Rejected";
+  rejectionReason?: string;
   sectionHeadApproval?: HrmWorkflowStepLog;
   hrManagerApproval?: HrmWorkflowStepLog;
   createdById: string;

@@ -594,6 +594,9 @@ export function buildTabPermissions(simulationsEnabled: boolean = SIMULATIONS_EN
       if (isAllowedFinance && !baseTabs.includes("financeErp") && !isTemporarilyDisabled("financeErp")) {
         baseTabs.push("financeErp");
       }
+      if (!baseTabs.includes("hrmEnterprise") && !isTemporarilyDisabled("hrmEnterprise")) {
+        baseTabs.push("hrmEnterprise");
+      }
       return [role, baseTabs];
     })
   ) as Record<UserRole, string[]>;
@@ -924,6 +927,7 @@ export type HrmNavigationSubTab =
   | "dashboard"
   | "recruitment"
   | "employees"
+  | "transfers-promotions"
   | "biometric-mapping"
   | "attendance"
   | "payroll"
@@ -936,6 +940,31 @@ export type HrmNavigationSubTab =
   | "self-service"
   | "analytics-ai";
 
+/**
+ * Roles that retain authorized HR, management, payroll, or audit HRM sub-tabs.
+ * Every other valid system role (including Employee, Worker, and field/store/ops staff)
+ * is strictly restricted to their own Employee Self-Service Portal inside hrmEnterprise.
+ */
+export const HRM_MANAGEMENT_AND_AUDIT_ROLES: ReadonlySet<UserRole> = new Set([
+  UserRole.SUPER_ADMIN,
+  UserRole.HEAD_OFFICE,
+  UserRole.DIRECTOR,
+  UserRole.HR_MANAGER,
+  UserRole.HR,
+  UserRole.FINANCE_MANAGER,
+  UserRole.OPERATION_MANAGER,
+  UserRole.OFFICE_MANAGER,
+  UserRole.OFFICE_AND_TECHNICAL_ENGINEERING,
+  UserRole.PROJECT_MANAGER,
+  UserRole.SECTION_HEAD,
+  UserRole.AUDITOR,
+]);
+
+export function isSelfServiceOnlyHrmRole(role: UserRole | string | null | undefined): boolean {
+  if (!role || role === "Pending" || !VALID_USER_ROLES.has(role)) return true;
+  return !HRM_MANAGEMENT_AND_AUDIT_ROLES.has(role as UserRole);
+}
+
 export function canAccessHrmSubTab(
   role: UserRole | string | null | undefined,
   subTab: HrmNavigationSubTab
@@ -943,6 +972,12 @@ export function canAccessHrmSubTab(
   if (!role || role === "Pending" || !VALID_USER_ROLES.has(role)) return false;
   const perms = resolveHrmPermissions(role);
   const biometricPerms = resolveBiometricMappingPermissions(role);
+  if (isSelfServiceOnlyHrmRole(role)) {
+    if (subTab === "self-service") return true;
+    // Preserve separate hrmBiometricMapping route access for roles explicitly allowed biometric viewing (e.g., Site Engineer, Supervisor)
+    if (subTab === "biometric-mapping") return biometricPerms.canView;
+    return false;
+  }
   switch (subTab) {
     case "dashboard":
     case "attendance":
@@ -950,6 +985,7 @@ export function canAccessHrmSubTab(
       return true;
     case "recruitment":
     case "employees":
+    case "transfers-promotions":
     case "reports":
     case "lifecycle-docs":
     case "performance-training":

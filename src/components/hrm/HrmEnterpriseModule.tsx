@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { canAccessFinanceErp } from "../../config/financeAccess";
-import { canAccessHrmSubTab } from "../../config/navigationAccess";
+import { canAccessHrmSubTab, isSelfServiceOnlyHrmRole } from "../../config/navigationAccess";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -98,6 +98,15 @@ import { EmployeeBiometricMappingModule } from "./EmployeeBiometricMappingModule
 import { HrmEnterpriseSuiteBridge, HrmEnterpriseBridgeTab } from "./HrmEnterpriseSuiteBridge";
 import { BarChart3, BookOpen, GitPullRequest, HeartHandshake, Network, UserCircle2 } from "lucide-react";
 import {
+  addCalendarDaysUtc,
+  computeAnnualLeaveSummary,
+  countLeaveDaysInclusive,
+  detectOverlappingLeave,
+  splitLeaveDaysByMonth,
+} from "../../services/hrm/annualLeaveService";
+import { exportHrmEnterpriseExcel } from "../../services/hrm/hrmExportUtils";
+import { createHrmInAppNotification } from "../../services/hrm/hrmEnterpriseService";
+import {
   buildMaskedPreview,
   decryptSensitiveText,
   encryptSensitiveText,
@@ -169,6 +178,7 @@ export type HrmSubTab =
   | "dashboard"
   | "recruitment"
   | "employees"
+  | "transfers-promotions"
   | "biometric-mapping"
   | "attendance"
   | "payroll"
@@ -211,22 +221,37 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
     currentUserProfile?.displayName || currentUserProfile?.name || String(currentUserRole);
   const actorUid = currentUserProfile?.uid || currentUserProfile?.id || String(currentUserRole);
   const perms = useMemo(() => resolveHrmPermissions(currentUserRole), [currentUserRole]);
+  const isSelfServiceOnly = useMemo(
+    () => isSelfServiceOnlyHrmRole(currentUserRole),
+    [currentUserRole]
+  );
   const biometricMappingPerms = useMemo(
     () => resolveBiometricMappingPermissions(currentUserRole),
     [currentUserRole]
   );
+  const fallbackSubTab: HrmSubTab = isSelfServiceOnly ? "self-service" : "dashboard";
 
-  const [activeTab, setActiveTab] = useState<HrmSubTab>(initialSubTab || "dashboard");
+  const [activeTab, setActiveTab] = useState<HrmSubTab>(() =>
+    initialSubTab && canAccessHrmSubTab(currentUserRole, initialSubTab)
+      ? initialSubTab
+      : isSelfServiceOnly
+      ? "self-service"
+      : "dashboard"
+  );
   useEffect(() => {
     if (initialSubTab && canAccessHrmSubTab(currentUserRole, initialSubTab)) {
       setActiveTab(initialSubTab);
+    } else if (isSelfServiceOnly) {
+      setActiveTab("self-service");
     }
-  }, [initialSubTab, currentUserRole]);
+  }, [initialSubTab, currentUserRole, isSelfServiceOnly]);
   useEffect(() => {
     if (!canAccessHrmSubTab(currentUserRole, activeTab)) {
-      setActiveTab("dashboard");
+      setActiveTab(fallbackSubTab);
     }
-  }, [currentUserRole, activeTab]);
+  }, [currentUserRole, activeTab, fallbackSubTab]);
+  const shouldLoadBiometrics =
+    biometricMappingPerms.canView && (!isSelfServiceOnly || activeTab === "biometric-mapping");
   const [banner, setBanner] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
   const [revealPii, setRevealPii] = useState(false);
 
@@ -261,14 +286,16 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
 
   useEffect(() => {
     const unsubs: (() => void)[] = [];
-    DbService.getProjects().then(setProjects).catch(() => {});
+    if (!isSelfServiceOnly || shouldLoadBiometrics) {
+      DbService.getProjects().then(setProjects).catch(() => {});
+    }
 
-    const canReadAccounts = canAccessFinanceErp(currentUserRole);
+    const canReadAccounts = !isSelfServiceOnly && canAccessFinanceErp(currentUserRole);
     if (canReadAccounts) {
       unsubs.push(DbService.subscribeFinancialAccounts(setBankAccounts));
     }
 
-    if (!perms.isEmployee) {
+    if (!isSelfServiceOnly) {
       unsubs.push(DbService.subscribeManpowerPlans(setManpowerPlans));
       unsubs.push(DbService.subscribeRecruitmentRequests(setRecruitmentRequests));
       unsubs.push(DbService.subscribeExcessRecruitmentRequests(setExcessRecruitmentRequests));
@@ -279,34 +306,38 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
       unsubs.push(DbService.subscribeAttendanceAuditLogs(setAttendanceAuditLogs));
     }
 
-    if (biometricMappingPerms.canView) {
+    if (shouldLoadBiometrics) {
       unsubs.push(DbService.subscribeBiometricDevices(setBiometricDevices));
       unsubs.push(DbService.subscribeBiometricDeviceMappings(setBiometricDeviceMappings));
       unsubs.push(DbService.subscribeBiometricMappingAuditLogs(setBiometricMappingAuditLogs));
       unsubs.push(DbService.subscribeUnmappedBiometricEvents(setUnmappedBiometricEvents));
     }
 
-    unsubs.push(DbService.subscribeWorkSchedules(setWorkSchedules));
-    unsubs.push(DbService.subscribeAttendanceDeductionPolicies(setAttendanceDeductionPolicies));
+    if (!isSelfServiceOnly || shouldLoadBiometrics) {
+      unsubs.push(DbService.subscribeWorkSchedules(setWorkSchedules));
+    }
+    if (!isSelfServiceOnly) {
+      unsubs.push(DbService.subscribeAttendanceDeductionPolicies(setAttendanceDeductionPolicies));
+    }
 
-    // Scope leave, overtime & loans to creator UID for standard Employee self-service
-    const selfUidFilter = perms.isEmployee ? actorUid : undefined;
+    // Scope leave, overtime & loans strictly to creator UID for self-service-only roles
+    const selfUidFilter = isSelfServiceOnly ? actorUid : undefined;
     unsubs.push(DbService.subscribeLeaveRequests(setLeaveRequests, undefined, selfUidFilter));
     unsubs.push(DbService.subscribeOvertimeRequests(setOvertimeRequests, undefined, selfUidFilter));
     unsubs.push(DbService.subscribeSalaryAdvancesLoans(setLoans, undefined, selfUidFilter));
 
-    if (perms.canViewPayrollAmounts) {
+    if (!isSelfServiceOnly && perms.canViewPayrollAmounts) {
       unsubs.push(DbService.subscribeSalaryStructures(setSalaryStructures));
       unsubs.push(DbService.subscribeTaxPensionConfigs(setTaxPensionConfigs));
       unsubs.push(DbService.subscribeHrmPayrollRuns(setPayrollRuns));
       unsubs.push(DbService.subscribeHrmPayslips(setPersonalPayslips));
-    } else if (perms.isEmployee) {
+    } else if (isSelfServiceOnly) {
       unsubs.push(DbService.subscribeHrmPayslips(setPersonalPayslips, undefined, actorUid));
     }
 
-    if (perms.canViewSensitivePii) {
+    if (!isSelfServiceOnly && perms.canViewSensitivePii) {
       unsubs.push(DbService.subscribeHrmPrivateProfiles(setPrivateProfiles));
-    } else if (perms.isEmployee) {
+    } else if (!isSelfServiceOnly && perms.isEmployee) {
       unsubs.push(DbService.subscribeHrmPrivateProfiles(setPrivateProfiles, undefined, actorUid));
     }
 
@@ -316,7 +347,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
       unsubs.forEach((u) => u());
       window.removeEventListener("offline_sync_status_changed", handleSyncEvt);
     };
-  }, [actorUid, perms, biometricMappingPerms.canView]);
+  }, [actorUid, currentUserRole, perms, isSelfServiceOnly, shouldLoadBiometrics]);
 
   useEffect(() => {
     if (!perms.canViewSensitivePii && !perms.isEmployee) {
@@ -2341,10 +2372,40 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
   const handleSubmitLeave = async (e: React.FormEvent) => {
     e.preventDefault();
     const w = workers.find((x) => x.id === leaveForm.workerId) || workers[0];
-    if (!w) return showToast("error", "Select an employee.");
-    const d1 = new Date(leaveForm.startDate);
-    const d2 = new Date(leaveForm.endDate);
-    const days = Math.max(1, Math.round((d2.getTime() - d1.getTime()) / 86400000) + 1);
+    if (!w) return showToast("error", isAmharic ? "እባክዎ ሠራተኛ ይምረጡ።" : "Select an employee.");
+    const days = countLeaveDaysInclusive(leaveForm.startDate, leaveForm.endDate);
+    if (days <= 0) {
+      return showToast(
+        "error",
+        isAmharic ? "የመጨረሻው ቀን ከመጀመሪያው ቀን ማነስ የለበትም።" : "End date must be on or after start date."
+      );
+    }
+    const overlap = detectOverlappingLeave({
+      startDate: leaveForm.startDate,
+      endDate: leaveForm.endDate,
+      workerId: w.id,
+      existingRequests: leaveRequests,
+    });
+    if (overlap) {
+      return showToast(
+        "error",
+        isAmharic
+          ? `ቀኖቹ ከነባር ጥያቄ ጋር ይጋጫሉ (${overlap.startDate} → ${overlap.endDate})።`
+          : `Dates overlap an existing leave request (${overlap.startDate} → ${overlap.endDate}).`
+      );
+    }
+    if (leaveForm.leaveType === "Annual Leave") {
+      const year = Number(String(leaveForm.startDate || "").slice(0, 4)) || new Date().getUTCFullYear();
+      const summary = computeAnnualLeaveSummary({ worker: w, leaveRequests, year });
+      if (days > summary.availableAfterPending) {
+        return showToast(
+          "error",
+          isAmharic
+            ? `በቂ ዓመታዊ እረፍት የለም። ቀሪ (ከተጠየቁት በኋላ)፦ ${summary.availableAfterPending} ቀን።`
+            : `Insufficient annual leave balance. Available after pending: ${summary.availableAfterPending} day(s).`
+        );
+      }
+    }
     const nowIso = new Date().toISOString();
     const rec: LeaveRequestRecord = {
       id: `LVR-${Date.now()}`,
@@ -2370,7 +2431,18 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
     setLeaveForm((p) => ({ ...p, reason: "" }));
   };
 
-  const handleAdvanceLeave = async (lv: LeaveRequestRecord, decision: "Approved" | "Rejected") => {
+  const [leaveStatusFilter, setLeaveStatusFilter] = useState<string>("all");
+  const [leaveRejectModal, setLeaveRejectModal] = useState<{
+    leave: LeaveRequestRecord;
+    reason: string;
+  } | null>(null);
+
+  const handleAdvanceLeave = async (
+    lv: LeaveRequestRecord,
+    decision: "Approved" | "Rejected",
+    rejectionReason?: string
+  ) => {
+    const canActOnStep1 = perms.isHrManager || perms.canApproveLeaveOrOvertimeSection;
     const nowIso = new Date().toISOString();
     const log = {
       stage: lv.status,
@@ -2378,40 +2450,115 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
       actorRole: String(currentUserRole),
       decision,
       timestamp: nowIso,
+      comments: rejectionReason || undefined,
     };
     let nextStatus = lv.status;
     const patch: Partial<LeaveRequestRecord> = {};
+
+    const applyApprovedBalance = async () => {
+      const w = workers.find((x) => x.id === lv.workerId);
+      if (!w) return;
+      const bal = w.leaveBalances || { annual: 16, sick: 10, maternityPaternity: 15, unpaidUsed: 0 };
+      const updatedBal = { ...bal };
+      if (lv.leaveType === "Annual Leave") {
+        const year = Number(String(lv.startDate || "").slice(0, 4)) || new Date().getUTCFullYear();
+        const projectedRequests = leaveRequests.map((r) =>
+          r.id === lv.id ? { ...r, status: "Approved" as const } : r
+        );
+        const adjustedWorkerSnapshot: Worker = {
+          ...w,
+          leaveBalances: {
+            ...bal,
+            annual: Math.max(0, bal.annual - Number(lv.totalDays || 0)),
+          },
+        };
+        const summary = computeAnnualLeaveSummary({
+          worker: adjustedWorkerSnapshot,
+          leaveRequests: projectedRequests,
+          year,
+        });
+        updatedBal.annual = summary.remainingDays;
+      } else if (lv.leaveType === "Sick Leave") {
+        updatedBal.sick = Math.max(0, updatedBal.sick - lv.totalDays);
+      } else if (lv.leaveType === "Maternity/Paternity Leave") {
+        updatedBal.maternityPaternity = Math.max(0, updatedBal.maternityPaternity - lv.totalDays);
+      } else if (lv.leaveType === "Unpaid Leave") {
+        updatedBal.unpaidUsed += lv.totalDays;
+      }
+      await onUpdateWorker({ ...w, leaveBalances: updatedBal });
+    };
+
     if (decision === "Rejected") {
+      if (!canActOnStep1) {
+        return showToast(
+          "error",
+          isAmharic
+            ? "የእረፍት ጥያቄ ውድቅ ማድረግ የሚችለው HR ወይም የሚመለከተው ኃላፊ ብቻ ነው።"
+            : "Only HR or an authorized manager can reject leave requests."
+        );
+      }
+      const trimmedReason = String(rejectionReason || "").trim();
+      if (!trimmedReason) {
+        setLeaveRejectModal({ leave: lv, reason: "" });
+        return;
+      }
+      if (lv.status === "Pending Section Head") patch.sectionHeadApproval = log;
+      else patch.hrManagerApproval = log;
+      patch.rejectionReason = trimmedReason;
       nextStatus = "Rejected";
     } else if (lv.status === "Pending Section Head") {
-      if (!perms.canApproveLeaveOrOvertimeSection) {
-        return showToast("error", "Only Section Head, Project Manager, or Director can approve Step 1.");
+      if (!canActOnStep1) {
+        return showToast(
+          "error",
+          isAmharic
+            ? "ይህን የእረፍት ጥያቄ ማጽደቅ የሚችለው HR፣ Section Head፣ PM ወይም Director ብቻ ነው።"
+            : "Only HR, Section Head, Project Manager, or Director can approve this leave request."
+        );
       }
       patch.sectionHeadApproval = log;
-      nextStatus = "Pending HR Manager";
+      // HR Manager can directly give final approval & auto-deduct leave balance in one click
+      if (perms.isStrictHrManager) {
+        patch.hrManagerApproval = { ...log, stage: "Pending HR Manager (HR Direct Approval)" };
+        nextStatus = "Approved";
+        await applyApprovedBalance();
+      } else {
+        nextStatus = "Pending HR Manager";
+      }
     } else if (lv.status === "Pending HR Manager") {
       if (!perms.isStrictHrManager) {
-        return showToast("error", "Only HR Manager can give final leave approval and update employee leave balances.");
+        return showToast(
+          "error",
+          isAmharic
+            ? "የመጨረሻውን የእረፍት ማረጋገጫ እና የቀሪ ቅነሳ መፈጸም የሚችለው HR Manager ብቻ ነው።"
+            : "Only HR Manager can give final leave approval and update employee leave balances."
+        );
       }
       patch.hrManagerApproval = log;
       nextStatus = "Approved";
-
-      // Update worker leave balances
-      const w = workers.find((x) => x.id === lv.workerId);
-      if (w) {
-        const bal = w.leaveBalances || { annual: 16, sick: 10, maternityPaternity: 15, unpaidUsed: 0 };
-        const updatedBal = { ...bal };
-        if (lv.leaveType === "Annual Leave") updatedBal.annual = Math.max(0, updatedBal.annual - lv.totalDays);
-        else if (lv.leaveType === "Sick Leave") updatedBal.sick = Math.max(0, updatedBal.sick - lv.totalDays);
-        else if (lv.leaveType === "Maternity/Paternity Leave")
-          updatedBal.maternityPaternity = Math.max(0, updatedBal.maternityPaternity - lv.totalDays);
-        else if (lv.leaveType === "Unpaid Leave") updatedBal.unpaidUsed += lv.totalDays;
-        await onUpdateWorker({ ...w, leaveBalances: updatedBal });
-      }
+      await applyApprovedBalance();
     }
+
     await DbService.saveLeaveRequest({ ...lv, ...patch, status: nextStatus, updatedAt: nowIso });
+    if (lv.createdById) {
+      await createHrmInAppNotification({
+        title: `Leave Request ${nextStatus}: ${lv.requestNo}`,
+        message:
+          nextStatus === "Rejected"
+            ? `${lv.leaveType} (${lv.startDate} → ${lv.endDate}) was rejected. Reason: ${patch.rejectionReason}`
+            : `${lv.leaveType} (${lv.startDate} → ${lv.endDate}) is now ${nextStatus}.`,
+        targetUserId: lv.createdById,
+        category: "HRM Leave",
+        actorName,
+      }).catch(() => {});
+    }
+    setLeaveRejectModal(null);
     onLogAction("HRM Leave Workflow", `${lv.requestNo} -> ${nextStatus}`);
-    showToast("success", `Leave ${lv.requestNo}: ${nextStatus}`);
+    showToast(
+      "success",
+      isAmharic
+        ? `የእረፍት ጥያቄ ${lv.requestNo} → ${nextStatus}`
+        : `Leave ${lv.requestNo}: ${nextStatus}`
+    );
   };
 
   const handleSubmitOvertime = async (e: React.FormEvent) => {
@@ -3023,10 +3170,20 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
           </div>
           <div>
             <h2 className="text-xl font-extrabold tracking-tight text-white">
-              {isAmharic ? "የሰው ኃይል አስተዳደር (Enterprise HRM & Payroll)" : "Human Resource Management (HRM) & Ethiopian Payroll"}
+              {isSelfServiceOnly && activeTab === "self-service"
+                ? isAmharic
+                  ? "የሠራተኛ ራስ-አገልግሎት ፖርታል (Employee Self-Service Portal)"
+                  : "Employee Self-Service Portal"
+                : isAmharic
+                ? "የሰው ኃይል አስተዳደር (Enterprise HRM & Payroll)"
+                : "Human Resource Management (HRM) & Ethiopian Payroll"}
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              {isAmharic
+              {isSelfServiceOnly && activeTab === "self-service"
+                ? isAmharic
+                  ? "የግል መረጃዎ · የፈቃድ ቀሪ · የደመወዝ ወረቀቶች · ሰነዶች · የአፈፃፀም ውጤት · ስልጠና · የHR ጥያቄዎች"
+                  : "Your Personal Profile · Leave Balances · Payslips · Approved Documents · Evaluations · Training · HR Requests"
+                : isAmharic
                 ? "የሰው ኃይል ዕቅድ · የ5-ደረጃ ቅጥር · ፋይዳ መታወቂያ እና ባዮሜትሪክስ · ፈረቃ/ፈቃድ/ትርፍ ሰዓት · የኢትዮጵያ ግብርና ጡረታ (7%/11%) · ቀጥታ የፋይናንስ GL ውህደት"
                 : "Manpower Planning · 5-Stage Recruitment · Fayda ID & Biometrics · Shift/Leave/OT · 4-Tier Ethiopian Tax & Pension Payroll · Direct Finance GL Sync"}
             </p>
@@ -3037,7 +3194,7 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
           <div className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300 font-semibold">
             {isAmharic ? "ሚና" : "Role"}: <span className="text-red-400 font-bold">{currentUserRole}</span>
           </div>
-          {perms.canViewSensitivePii && (
+          {!isSelfServiceOnly && perms.canViewSensitivePii && (
             <button
               onClick={() => setRevealPii((v) => !v)}
               className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-500 text-xs font-bold text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
@@ -3054,13 +3211,15 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
               </span>
             </button>
           )}
-          <input
-            type="month"
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono"
-            title={isAmharic ? "የወቅቱ የHRM ወር" : "Active HRM Period Month"}
-          />
+          {!isSelfServiceOnly && (
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono"
+              title={isAmharic ? "የወቅቱ የHRM ወር" : "Active HRM Period Month"}
+            />
+          )}
         </div>
       </div>
 
@@ -3098,6 +3257,13 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
               id: "employees",
               label: isAmharic ? `ሠራተኞች (${workers.length})` : `Employees (${workers.length})`,
               icon: Users,
+            },
+            {
+              id: "transfers-promotions",
+              label: isAmharic
+                ? `ዝውውር እና የሥራ እድገት (${employeeTransfers.length})`
+                : `Transfers & Promotions (${employeeTransfers.length})`,
+              icon: ArrowRightLeft,
             },
             ...(biometricMappingPerms.canView
               ? [
@@ -3164,7 +3330,11 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
             },
           ] as { id: HrmSubTab; label: string; icon: any }[]
         )
-          .filter((tab) => canAccessHrmSubTab(currentUserRole, tab.id))
+          .filter(
+            (tab) =>
+              canAccessHrmSubTab(currentUserRole, tab.id) &&
+              !(isSelfServiceOnly && initialSubTab !== "biometric-mapping" && tab.id === "biometric-mapping")
+          )
           .map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -6604,132 +6774,402 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
           )}
 
           {attSubView === "leaves" && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <form
-                onSubmit={handleSubmitLeave}
-                className="bg-slate-950 border border-slate-800 rounded-2xl p-5 space-y-3"
-              >
-                <h3 className="text-sm font-extrabold text-white">Submit Leave Request</h3>
-                <select
-                  value={leaveForm.workerId || workers[0]?.id || ""}
-                  onChange={(e) => setLeaveForm((p) => ({ ...p, workerId: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <form
+                  onSubmit={handleSubmitLeave}
+                  className="bg-slate-950 border border-slate-800 rounded-2xl p-5 space-y-3 h-fit"
                 >
-                  {workers.map((w) => (
-                    <option key={w.id} value={w.id}>{w.employeeId || w.id} — {w.name}</option>
-                  ))}
-                </select>
-                {(() => {
-                  const selW = workers.find((x) => x.id === leaveForm.workerId) || workers[0];
-                  const bal = selW?.leaveBalances || { annual: 16, sick: 10, maternityPaternity: 15, unpaidUsed: 0 };
-                  return selW ? (
-                    <div className="grid grid-cols-4 gap-1.5 p-2 rounded-xl bg-slate-900 border border-slate-800 text-center text-[10px]">
-                      <div>
-                        <div className="text-slate-400">Annual</div>
-                        <div className="font-mono font-bold text-emerald-400">{bal.annual}d</div>
+                  <h3 className="text-sm font-extrabold text-white">
+                    {isAmharic ? "የእረፍት ጥያቄ አቅርብ (ከፋፍሎ መውሰድ)" : "Submit Leave Request (Split / Partial)"}
+                  </h3>
+                  <select
+                    value={leaveForm.workerId || workers[0]?.id || ""}
+                    onChange={(e) => setLeaveForm((p) => ({ ...p, workerId: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                  >
+                    {workers.map((w) => (
+                      <option key={w.id} value={w.id}>{w.employeeId || w.id} — {w.name}</option>
+                    ))}
+                  </select>
+                  {(() => {
+                    const selW = workers.find((x) => x.id === leaveForm.workerId) || workers[0];
+                    const leaveYear = Number(String(leaveForm.startDate || "").slice(0, 4)) || new Date().getUTCFullYear();
+                    const summary = selW
+                      ? computeAnnualLeaveSummary({ worker: selW, leaveRequests, year: leaveYear })
+                      : null;
+                    const bal = selW?.leaveBalances || { annual: 16, sick: 10, maternityPaternity: 15, unpaidUsed: 0 };
+                    const draftDays = countLeaveDaysInclusive(leaveForm.startDate, leaveForm.endDate);
+                    const draftSlices = splitLeaveDaysByMonth(leaveForm.startDate, leaveForm.endDate);
+                    return selW && summary ? (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-4 gap-1.5 p-2 rounded-xl bg-slate-900 border border-slate-800 text-center text-[10px]">
+                          <div>
+                            <div className="text-slate-400">{isAmharic ? "ጠቅላላ" : "Entitled"}</div>
+                            <div className="font-mono font-bold text-white">{summary.entitledDays}d</div>
+                          </div>
+                          <div>
+                            <div className="text-slate-400">{isAmharic ? "የተጠቀመ" : "Used"}</div>
+                            <div className="font-mono font-bold text-cyan-400">{summary.usedDays}d</div>
+                          </div>
+                          <div>
+                            <div className="text-slate-400">{isAmharic ? "በመጠባበቅ" : "Pending"}</div>
+                            <div className="font-mono font-bold text-amber-400">{summary.pendingDays}d</div>
+                          </div>
+                          <div>
+                            <div className="text-slate-400">{isAmharic ? "ቀሪ" : "Left"}</div>
+                            <div className={`font-mono font-bold ${summary.remainingDays === 0 ? "text-red-400" : "text-emerald-400"}`}>
+                              {summary.remainingDays}d
+                            </div>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 px-2 text-center text-[10px] text-slate-400">
+                          <span>{isAmharic ? "ህመም" : "Sick"}: <strong className="text-blue-400 font-mono">{bal.sick}d</strong></span>
+                          <span>{isAmharic ? "ወሊድ" : "Mat/Pat"}: <strong className="text-purple-400 font-mono">{bal.maternityPaternity}d</strong></span>
+                          <span>{isAmharic ? "ያለክፍያ" : "Unpaid"}: <strong className="text-amber-400 font-mono">{bal.unpaidUsed}d</strong></span>
+                        </div>
+                        {draftDays > 0 && (
+                          <div className="p-2 rounded-xl bg-slate-900/70 border border-slate-800 text-[10px] space-y-1">
+                            <div className="flex justify-between">
+                              <span className="text-slate-400">{isAmharic ? "የተጠየቁ ቀናት" : "Calculated Days"}:</span>
+                              <strong className="text-white font-mono">{draftDays}d</strong>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {draftSlices.map((s) => (
+                                <span key={s.month} className="px-1.5 py-0.5 rounded bg-slate-950 font-mono text-cyan-300">
+                                  {s.month}: {s.days}d
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <div>
-                        <div className="text-slate-400">Sick</div>
-                        <div className="font-mono font-bold text-blue-400">{bal.sick}d</div>
-                      </div>
-                      <div>
-                        <div className="text-slate-400">Mat/Pat</div>
-                        <div className="font-mono font-bold text-purple-400">{bal.maternityPaternity}d</div>
-                      </div>
-                      <div>
-                        <div className="text-slate-400">Unpaid</div>
-                        <div className="font-mono font-bold text-amber-400">{bal.unpaidUsed}d</div>
+                    ) : null;
+                  })()}
+                  <select
+                    value={leaveForm.leaveType}
+                    onChange={(e) => setLeaveForm((p) => ({ ...p, leaveType: e.target.value as any }))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                  >
+                    <option value="Annual Leave">{isAmharic ? "ዓመታዊ እረፍት (Annual Leave)" : "Annual Leave"}</option>
+                    <option value="Sick Leave">{isAmharic ? "የህመም ፈቃድ (Sick Leave)" : "Sick Leave"}</option>
+                    <option value="Maternity/Paternity Leave">{isAmharic ? "የወሊድ ፈቃድ (Mat/Pat)" : "Maternity/Paternity Leave"}</option>
+                    <option value="Unpaid Leave">{isAmharic ? "ያለ ክፍያ ፈቃድ (Unpaid)" : "Unpaid Leave"}</option>
+                    <option value="Emergency Leave">{isAmharic ? "ድንገተኛ ፈቃድ (Emergency)" : "Emergency Leave"}</option>
+                  </select>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: isAmharic ? "2 ቀን" : "2d", add: 1 },
+                      { label: isAmharic ? "5 ቀን" : "5d", add: 4 },
+                      { label: isAmharic ? "10 ቀን" : "10d", add: 9 },
+                      { label: isAmharic ? "1 ወር" : "1 Mo", add: 29 },
+                      { label: isAmharic ? "2 ወር" : "2 Mo", add: 59 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          setLeaveForm((p) => ({ ...p, endDate: addCalendarDaysUtc(p.startDate, preset.add) }))
+                        }
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-200 cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="date"
+                      value={leaveForm.startDate}
+                      onChange={(e) => setLeaveForm((p) => ({ ...p, startDate: e.target.value }))}
+                      className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                    />
+                    <input
+                      type="date"
+                      value={leaveForm.endDate}
+                      onChange={(e) => setLeaveForm((p) => ({ ...p, endDate: e.target.value }))}
+                      className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                    />
+                  </div>
+                  <input
+                    placeholder={isAmharic ? "ምክንያት / የሥራ ርክክብ" : "Reason / Handover Notes"}
+                    value={leaveForm.reason}
+                    onChange={(e) => setLeaveForm((p) => ({ ...p, reason: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {isAmharic ? "የእረፍት ጥያቄ አቅርብ" : "Submit Leave Application"}
+                  </button>
+                </form>
+
+                <div className="lg:col-span-2 bg-slate-950 border border-slate-800 rounded-2xl p-5 overflow-x-auto space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-extrabold text-white">
+                      {isAmharic
+                        ? "የእረፍት ጥያቄዎች (HR ማፅደቅ እና ውድቅ ማድረግ)"
+                        : "Leave Requests (HR Approve / Reject & Auto Balance Deduction)"}
+                    </h3>
+                    <select
+                      value={leaveStatusFilter}
+                      onChange={(e) => setLeaveStatusFilter(e.target.value)}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                    >
+                      <option value="all">{isAmharic ? "ሁሉም ሁኔታዎች" : "All Statuses"} ({leaveRequests.length})</option>
+                      <option value="Pending">{isAmharic ? "ማረጋገጫ የሚጠብቁ" : "All Pending"} ({leaveRequests.filter((l) => String(l.status || "").startsWith("Pending")).length})</option>
+                      <option value="Pending Section Head">{isAmharic ? "Pending Section Head / HR" : "Pending Section Head"}</option>
+                      <option value="Pending HR Manager">{isAmharic ? "Pending HR Manager" : "Pending HR Manager"}</option>
+                      <option value="Approved">{isAmharic ? "የጸደቁ" : "Approved"}</option>
+                      <option value="Rejected">{isAmharic ? "ውድቅ የተደረጉ" : "Rejected"}</option>
+                    </select>
+                  </div>
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-slate-400 uppercase text-[11px]">
+                        <th className="py-2 px-2">Ref</th>
+                        <th className="py-2 px-2">{isAmharic ? "ሠራተኛ" : "Employee"}</th>
+                        <th className="py-2 px-2">{isAmharic ? "ዓይነት" : "Type"}</th>
+                        <th className="py-2 px-2">{isAmharic ? "ቀናት" : "Dates"}</th>
+                        <th className="py-2 px-2">{isAmharic ? "የወር ክፍፍል" : "Month Split"}</th>
+                        <th className="py-2 px-2 text-right">{isAmharic ? "ቀን" : "Days"}</th>
+                        <th className="py-2 px-2">{isAmharic ? "ሁኔታ" : "Status"}</th>
+                        <th className="py-2 px-2 text-right">{isAmharic ? "እርምጃ" : "Action"}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {leaveRequests
+                        .filter((lv) => {
+                          if (leaveStatusFilter === "all") return true;
+                          if (leaveStatusFilter === "Pending") return String(lv.status || "").startsWith("Pending");
+                          return lv.status === leaveStatusFilter;
+                        })
+                        .map((lv) => {
+                        const slices = splitLeaveDaysByMonth(lv.startDate, lv.endDate);
+                        const isPending = String(lv.status || "").startsWith("Pending");
+                        const canApproveThis =
+                          (lv.status === "Pending Section Head" && (perms.isHrManager || perms.canApproveLeaveOrOvertimeSection)) ||
+                          (lv.status === "Pending HR Manager" && perms.isStrictHrManager);
+                        const canRejectThis = isPending && (perms.isHrManager || perms.canApproveLeaveOrOvertimeSection);
+                        return (
+                          <tr key={lv.id} className="border-b border-slate-900">
+                            <td className="py-2.5 px-2 font-mono text-white">{lv.requestNo}</td>
+                            <td className="py-2.5 px-2 font-semibold text-white">{lv.workerName}</td>
+                            <td className="py-2.5 px-2 text-slate-300">{lv.leaveType}</td>
+                            <td className="py-2.5 px-2 font-mono text-slate-400">{lv.startDate} → {lv.endDate}</td>
+                            <td className="py-2.5 px-2">
+                              <div className="flex flex-wrap gap-1">
+                                {slices.map((s) => (
+                                  <span key={s.month} className="px-1.5 py-0.5 rounded bg-slate-900 text-[10px] font-mono text-cyan-300">
+                                    {s.month}: {s.days}d
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-mono">{lv.totalDays}</td>
+                            <td className="py-2.5 px-2">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                  lv.status === "Approved"
+                                    ? "bg-emerald-950 text-emerald-300 border border-emerald-700/40"
+                                    : lv.status === "Rejected"
+                                    ? "bg-red-950 text-red-300 border border-red-700/40"
+                                    : "bg-amber-950 text-amber-300 border border-amber-700/40"
+                                }`}
+                              >
+                                {lv.status}
+                              </span>
+                              {lv.status === "Rejected" && lv.rejectionReason && (
+                                <div className="text-[10px] text-red-300/90 mt-1 max-w-[160px]">
+                                  {lv.rejectionReason}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2 text-right space-x-1 whitespace-nowrap">
+                              {canApproveThis && (
+                                <button
+                                  onClick={() => handleAdvanceLeave(lv, "Approved")}
+                                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  {isAmharic ? "አጽድቅ" : "Approve"}
+                                </button>
+                              )}
+                              {canRejectThis && (
+                                <button
+                                  onClick={() => setLeaveRejectModal({ leave: lv, reason: "" })}
+                                  className="px-2.5 py-1 rounded bg-red-600/80 hover:bg-red-600 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  {isAmharic ? "ውድቅ" : "Reject"}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {leaveRejectModal && (
+                  <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+                    <div className="bg-slate-950 border border-slate-700 rounded-2xl p-5 w-full max-w-md space-y-3">
+                      <h4 className="text-sm font-extrabold text-white">
+                        {isAmharic
+                          ? `የእረፍት ጥያቄ ውድቅ ምክንያት — ${leaveRejectModal.leave.workerName}`
+                          : `Reject Leave Request — ${leaveRejectModal.leave.workerName}`}
+                      </h4>
+                      <p className="text-[11px] text-slate-400">
+                        {leaveRejectModal.leave.leaveType} · {leaveRejectModal.leave.startDate} → {leaveRejectModal.leave.endDate} ({leaveRejectModal.leave.totalDays}d)
+                      </p>
+                      <textarea
+                        rows={3}
+                        value={leaveRejectModal.reason}
+                        onChange={(e) => setLeaveRejectModal({ ...leaveRejectModal, reason: e.target.value })}
+                        placeholder={isAmharic ? "የውድቅ ምክንያቱን በግልፅ ይፃፉ..." : "Enter clear rejection reason for the employee..."}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          onClick={() => setLeaveRejectModal(null)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-200 cursor-pointer"
+                        >
+                          {isAmharic ? "ሰርዝ" : "Cancel"}
+                        </button>
+                        <button
+                          disabled={!leaveRejectModal.reason.trim()}
+                          onClick={() =>
+                            handleAdvanceLeave(leaveRejectModal.leave, "Rejected", leaveRejectModal.reason.trim())
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
+                        >
+                          {isAmharic ? "ውድቅ አድርግ" : "Confirm Reject"}
+                        </button>
                       </div>
                     </div>
-                  ) : null;
-                })()}
-                <select
-                  value={leaveForm.leaveType}
-                  onChange={(e) => setLeaveForm((p) => ({ ...p, leaveType: e.target.value as any }))}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
-                >
-                  <option value="Annual Leave">Annual Leave</option>
-                  <option value="Sick Leave">Sick Leave</option>
-                  <option value="Maternity/Paternity Leave">Maternity/Paternity Leave</option>
-                  <option value="Unpaid Leave">Unpaid Leave</option>
-                  <option value="Emergency Leave">Emergency Leave</option>
-                </select>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="date"
-                    value={leaveForm.startDate}
-                    onChange={(e) => setLeaveForm((p) => ({ ...p, startDate: e.target.value }))}
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
-                  />
-                  <input
-                    type="date"
-                    value={leaveForm.endDate}
-                    onChange={(e) => setLeaveForm((p) => ({ ...p, endDate: e.target.value }))}
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
-                  />
-                </div>
-                <input
-                  placeholder="Reason / Handover Notes"
-                  value={leaveForm.reason}
-                  onChange={(e) => setLeaveForm((p) => ({ ...p, reason: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
-                />
-                <button
-                  type="submit"
-                  className="w-full py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
-                >
-                  Submit Leave Application
-                </button>
-              </form>
-
-              <div className="lg:col-span-2 bg-slate-950 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
-                <h3 className="text-sm font-extrabold text-white mb-3">
-                  Leave Requests (Section Head → HR Manager Approval & Balance Deduction)
-                </h3>
-                <table className="w-full text-xs text-left">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-slate-400 uppercase text-[11px]">
-                      <th className="py-2 px-2">Ref</th>
-                      <th className="py-2 px-2">Employee</th>
-                      <th className="py-2 px-2">Type</th>
-                      <th className="py-2 px-2">Dates</th>
-                      <th className="py-2 px-2 text-right">Days</th>
-                      <th className="py-2 px-2">Status</th>
-                      <th className="py-2 px-2 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {leaveRequests.map((lv) => (
-                      <tr key={lv.id} className="border-b border-slate-900">
-                        <td className="py-2.5 px-2 font-mono text-white">{lv.requestNo}</td>
-                        <td className="py-2.5 px-2 font-semibold text-white">{lv.workerName}</td>
-                        <td className="py-2.5 px-2 text-slate-300">{lv.leaveType}</td>
-                        <td className="py-2.5 px-2 font-mono text-slate-400">{lv.startDate} → {lv.endDate}</td>
-                        <td className="py-2.5 px-2 text-right font-mono">{lv.totalDays}</td>
-                        <td className="py-2.5 px-2 text-blue-300 font-semibold">{lv.status}</td>
-                        <td className="py-2.5 px-2 text-right space-x-1">
-                          {String(lv.status || "").startsWith("Pending") && (
-                            <>
-                              <button
-                                onClick={() => handleAdvanceLeave(lv, "Approved")}
-                                className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
-                              >
-                                Approve
-                              </button>
-                              <button
-                                onClick={() => handleAdvanceLeave(lv, "Rejected")}
-                                className="px-2 py-1 rounded bg-slate-800 text-slate-300 text-[11px] font-bold cursor-pointer"
-                              >
-                                Reject
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                  </div>
+                )}
               </div>
+
+              {/* Automatic Annual Leave Balance Tracker — All Employees */}
+              {(() => {
+                const trackYear = Number(String(selectedMonth || "").slice(0, 4)) || new Date().getUTCFullYear();
+                const summaries = workers.map((w) => ({
+                  worker: w,
+                  summary: computeAnnualLeaveSummary({ worker: w, leaveRequests, year: trackYear }),
+                }));
+                return (
+                  <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 overflow-x-auto space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-white">
+                          {isAmharic
+                            ? `የሁሉም ሠራተኞች ዓመታዊ እረፍት መከታተያ (${trackYear})`
+                            : `Annual Leave Balance Tracker — All Employees (${trackYear})`}
+                        </h3>
+                        <p className="text-[11px] text-slate-400">
+                          {isAmharic
+                            ? "ከጸደቁ እና በመጠባበቅ ላይ ካሉ የዓመታዊ እረፍት ጥያቄዎች በራስ-ሰር የተቆጠረ"
+                            : "Automatically calculated from approved and pending Annual Leave requests (split by month)."}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() =>
+                          exportHrmEnterpriseExcel({
+                            filePrefix: `Annual_Leave_Tracker_${trackYear}`,
+                            sheetName: "Annual_Leave",
+                            rows: summaries.map(({ worker, summary }) => ({
+                              EmployeeID: worker.employeeId || worker.id,
+                              Name: worker.name,
+                              Department: worker.department || "",
+                              Site: worker.assignedProject || worker.currentSite || "",
+                              EntitledDays: summary.entitledDays,
+                              UsedDays: summary.usedDays,
+                              PendingDays: summary.pendingDays,
+                              RemainingDays: summary.remainingDays,
+                              UtilizationPercent: summary.utilizationPercent,
+                              MonthlyBreakdown: summary.monthlyBreakdown
+                                .map((m) => `${m.month}:${m.approvedDays}d`)
+                                .join(", "),
+                              Status: summary.status,
+                            })),
+                          }).catch((err) => showToast("error", err?.message || "Export failed."))
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <FileSpreadsheet size={13} /> Excel
+                      </button>
+                    </div>
+                    <table className="w-full text-xs text-left">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-slate-400 uppercase text-[11px]">
+                          <th className="py-2 pr-3">{isAmharic ? "ሠራተኛ" : "Employee"}</th>
+                          <th className="py-2 pr-3 text-right">{isAmharic ? "የሚገባው" : "Entitled"}</th>
+                          <th className="py-2 pr-3 text-right">{isAmharic ? "የተጠቀመ" : "Used"}</th>
+                          <th className="py-2 pr-3 text-right">{isAmharic ? "በመጠባበቅ" : "Pending"}</th>
+                          <th className="py-2 pr-3 text-right">{isAmharic ? "ቀሪ" : "Remaining"}</th>
+                          <th className="py-2 pr-3 min-w-[120px]">{isAmharic ? "አጠቃቀም" : "Progress"}</th>
+                          <th className="py-2 pr-3">{isAmharic ? "የወር ክፍፍል" : "Months Used"}</th>
+                          <th className="py-2">{isAmharic ? "ሁኔታ" : "Status"}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {summaries.map(({ worker, summary }) => (
+                          <tr key={worker.id} className="text-slate-200 hover:bg-slate-900/50">
+                            <td className="py-2.5 pr-3">
+                              <div className="font-bold text-white">{worker.name}</div>
+                              <div className="text-[10px] text-slate-500 font-mono">
+                                {worker.employeeId || worker.id} · {worker.department || "—"}
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-3 text-right font-mono">{summary.entitledDays}d</td>
+                            <td className="py-2.5 pr-3 text-right font-mono text-cyan-400 font-bold">{summary.usedDays}d</td>
+                            <td className="py-2.5 pr-3 text-right font-mono text-amber-400">{summary.pendingDays}d</td>
+                            <td className="py-2.5 pr-3 text-right font-mono text-emerald-400 font-bold">{summary.remainingDays}d</td>
+                            <td className="py-2.5 pr-3">
+                              <div className="h-2 w-full rounded-full bg-slate-900 overflow-hidden">
+                                <div
+                                  className="h-full bg-cyan-500"
+                                  style={{ width: `${summary.utilizationPercent}%` }}
+                                />
+                              </div>
+                              <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                {summary.utilizationPercent}%
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <div className="flex flex-wrap gap-1">
+                                {summary.monthlyBreakdown.length === 0 ? (
+                                  <span className="text-slate-500">—</span>
+                                ) : (
+                                  summary.monthlyBreakdown.map((m) => (
+                                    <span key={m.month} className="px-1.5 py-0.5 rounded bg-slate-900 text-[10px] font-mono text-slate-300">
+                                      {m.month}:{m.approvedDays}d
+                                    </span>
+                                  ))
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                  summary.status === "Exhausted"
+                                    ? "bg-red-950 text-red-300 border border-red-700/40"
+                                    : summary.status === "Low"
+                                    ? "bg-amber-950 text-amber-300 border border-amber-700/40"
+                                    : "bg-emerald-950 text-emerald-300 border border-emerald-700/40"
+                                }`}
+                              >
+                                {summary.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -9000,7 +9440,8 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
         />
       )}
 
-      {(activeTab === "lifecycle-docs" ||
+      {(activeTab === "transfers-promotions" ||
+        activeTab === "lifecycle-docs" ||
         activeTab === "performance-training" ||
         activeTab === "benefits-discipline" ||
         activeTab === "org-exit" ||
@@ -9014,14 +9455,42 @@ export const HrmEnterpriseModule: React.FC<HrmEnterpriseModuleProps> = ({
           actorUid={actorUid}
           actorName={actorName}
           actorEmail={currentUserProfile?.email}
-          workers={workers}
-          attendance={attendance}
+          workers={
+            activeTab === "self-service" && isSelfServiceOnly
+              ? workers.filter(
+                  (w) =>
+                    w.userId === actorUid ||
+                    (actorName && w.name?.toLowerCase() === actorName.toLowerCase())
+                )
+              : workers
+          }
+          attendance={
+            activeTab === "self-service" && isSelfServiceOnly
+              ? (() => {
+                  const myIds = new Set(
+                    workers
+                      .filter(
+                        (w) =>
+                          w.userId === actorUid ||
+                          (actorName && w.name?.toLowerCase() === actorName.toLowerCase())
+                      )
+                      .map((w) => w.id)
+                  );
+                  return attendance.filter((a) => myIds.has(a.workerId));
+                })()
+              : attendance
+          }
           leaveRequests={leaveRequests}
           overtimeRequests={overtimeRequests}
-          payrollRuns={payrollRuns}
+          payrollRuns={isSelfServiceOnly ? [] : payrollRuns}
           personalPayslips={personalPayslips}
           loans={loans}
-          systemUsers={systemUsers}
+          systemUsers={isSelfServiceOnly ? [] : systemUsers}
+          projectNames={projectNames}
+          employeeTransfers={isSelfServiceOnly ? [] : employeeTransfers}
+          canEditEmployeeProfiles={perms.canEditEmployeeProfiles}
+          onUpdateWorker={onUpdateWorker}
+          onLogAction={onLogAction}
           onNotify={(type, text) => setBanner({ type, text })}
         />
       )}

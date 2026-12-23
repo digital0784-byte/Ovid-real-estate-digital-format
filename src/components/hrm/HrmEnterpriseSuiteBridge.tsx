@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type {
   AttendanceRecord,
+  EmployeeTransferRecord,
   HrmApprovalRequestRecord,
   HrmAuditLogRecord,
   HrmBenefitClaimRecord,
@@ -40,8 +41,10 @@ import { HrmOrgExitPanel } from "./HrmOrgExitPanel";
 import { HrmWorkflowCompliancePanel } from "./HrmWorkflowCompliancePanel";
 import { HrmEmployeeSelfServicePanel } from "./HrmEmployeeSelfServicePanel";
 import { HrmAnalyticsAiPanel } from "./HrmAnalyticsAiPanel";
+import { HrmTransfersPromotionsPanel } from "./HrmTransfersPromotionsPanel";
 
 export type HrmEnterpriseBridgeTab =
+  | "transfers-promotions"
   | "lifecycle-docs"
   | "performance-training"
   | "benefits-discipline"
@@ -65,6 +68,11 @@ interface Props {
   personalPayslips: HrmPayslipRecord[];
   loans: SalaryAdvanceLoanRecord[];
   systemUsers: { uid?: string; id?: string; email?: string; displayName?: string; name?: string; role?: string }[];
+  projectNames?: string[];
+  employeeTransfers?: EmployeeTransferRecord[];
+  canEditEmployeeProfiles?: boolean;
+  onUpdateWorker?: (w: Worker) => Promise<void> | void;
+  onLogAction?: (action: string, details: string) => void;
   onNotify: (type: "success" | "error" | "info", text: string) => void;
 }
 
@@ -87,6 +95,11 @@ export const HrmEnterpriseSuiteBridge: React.FC<Props> = ({
   personalPayslips,
   loans,
   systemUsers,
+  projectNames = [],
+  employeeTransfers = [],
+  canEditEmployeeProfiles = false,
+  onUpdateWorker,
+  onLogAction,
   onNotify,
 }) => {
   const [roleAssignments, setRoleAssignments] = useState<HrmRoleAssignmentRecord[]>([]);
@@ -179,7 +192,9 @@ export const HrmEnterpriseSuiteBridge: React.FC<Props> = ({
         : { whereField: "userId", whereValue: actorUid }),
     });
 
-    if (tab === "lifecycle-docs") {
+    if (tab === "transfers-promotions") {
+      sub(HRM_COLLECTIONS.lifecycleEvents, setLifecycleEvents);
+    } else if (tab === "lifecycle-docs") {
       sub(HRM_COLLECTIONS.lifecycleEvents, setLifecycleEvents);
       const canReadMedicalDocs = canPerformHrmAction({
         baseRole: currentUserRole,
@@ -237,6 +252,25 @@ export const HrmEnterpriseSuiteBridge: React.FC<Props> = ({
     return () => unsubs.forEach((u) => u());
   }, [tab, actorUid, currentUserRole]);
 
+  if (tab === "transfers-promotions") {
+    return (
+      <HrmTransfersPromotionsPanel
+        isAmharic={isAmharic}
+        currentUserRole={currentUserRole}
+        hrAssignment={myAssignment}
+        actorUid={actorUid}
+        actorName={actorName}
+        workers={workers}
+        projectNames={projectNames}
+        employeeTransfers={employeeTransfers}
+        lifecycleEvents={lifecycleEvents}
+        canEditEmployeeProfiles={canEditEmployeeProfiles}
+        onUpdateWorker={onUpdateWorker || (() => {})}
+        onLogAction={onLogAction || (() => {})}
+        onNotify={onNotify}
+      />
+    );
+  }
   if (tab === "lifecycle-docs") {
     return (
       <HrmLifecycleDocsPanel
@@ -340,6 +374,7 @@ export const HrmEnterpriseSuiteBridge: React.FC<Props> = ({
         evaluations={evaluations}
         trainingPrograms={trainingPrograms}
         selfServiceRequests={selfServiceRequests}
+        complianceRule={activeComplianceRule}
         onNotify={onNotify}
       />
     );

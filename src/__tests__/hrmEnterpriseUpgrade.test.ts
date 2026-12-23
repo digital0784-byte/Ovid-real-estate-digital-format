@@ -25,7 +25,7 @@ import {
   transitionApprovalRequest,
   validateHrmDocumentFile,
 } from "../services/hrm/hrmEnterpriseService";
-import { canAccessHrmSubTab } from "../config/navigationAccess";
+import { canAccessHrmSubTab, hasTabAccess } from "../config/navigationAccess";
 
 const sampleWorker: Worker = {
   id: "W-1",
@@ -66,12 +66,37 @@ describe("Enterprise HRM Upgrade — RBAC & Security", () => {
     expect(canPerformHrmAction({ baseRole: UserRole.EMPLOYEE, domain: "disciplinary", action: "view" })).toBe(false);
   });
 
-  it("scopes employee navigation strictly to Self-Service and prevents admin HR tab access", () => {
-    expect(canAccessHrmSubTab(UserRole.EMPLOYEE, "self-service")).toBe(true);
-    expect(canAccessHrmSubTab(UserRole.EMPLOYEE, "lifecycle-docs")).toBe(false);
-    expect(canAccessHrmSubTab(UserRole.EMPLOYEE, "benefits-discipline")).toBe(false);
-    expect(canAccessHrmSubTab(UserRole.EMPLOYEE, "workflows-compliance")).toBe(false);
-    expect(canAccessHrmSubTab(UserRole.EMPLOYEE, "analytics-ai")).toBe(false);
+  it("scopes employee and non-HR roles strictly to Self-Service and prevents admin HR tab access", () => {
+    const selfServiceRoles = [
+      UserRole.EMPLOYEE,
+      UserRole.WORKER,
+      UserRole.DRIVER,
+      UserRole.STORE_MANAGER,
+      UserRole.WAREHOUSE_MANAGER,
+      UserRole.ACCOUNTANT,
+      UserRole.SITE_ENGINEER,
+      UserRole.SUPERVISOR,
+      UserRole.HSE_OFFICER,
+      UserRole.PROCUREMENT_OFFICER,
+      UserRole.QR_CODE_SCANNER,
+      UserRole.SYSTEM_OPERATOR,
+    ];
+    for (const role of selfServiceRoles) {
+      expect(hasTabAccess(role, "hrmEnterprise")).toBe(true);
+      expect(canAccessHrmSubTab(role, "self-service")).toBe(true);
+      expect(canAccessHrmSubTab(role, "dashboard")).toBe(false);
+      expect(canAccessHrmSubTab(role, "employees")).toBe(false);
+      expect(canAccessHrmSubTab(role, "transfers-promotions")).toBe(false);
+      expect(canAccessHrmSubTab(role, "payroll")).toBe(false);
+      expect(canAccessHrmSubTab(role, "recruitment")).toBe(false);
+      expect(canAccessHrmSubTab(role, "reports")).toBe(false);
+      expect(canAccessHrmSubTab(role, "lifecycle-docs")).toBe(false);
+      expect(canAccessHrmSubTab(role, "benefits-discipline")).toBe(false);
+      expect(canAccessHrmSubTab(role, "workflows-compliance")).toBe(false);
+      expect(canAccessHrmSubTab(role, "analytics-ai")).toBe(false);
+    }
+    expect(hasTabAccess("Pending", "hrmEnterprise")).toBe(false);
+    expect(canAccessHrmSubTab(UserRole.HR_MANAGER, "transfers-promotions")).toBe(true);
     expect(canAccessHrmSubTab(UserRole.HR_MANAGER, "lifecycle-docs")).toBe(true);
     expect(canAccessHrmSubTab(UserRole.HR_MANAGER, "analytics-ai")).toBe(true);
   });

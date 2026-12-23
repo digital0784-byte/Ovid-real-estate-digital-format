@@ -164,6 +164,180 @@ export async function exportExperienceLetterPdf(params: {
   return downloadBlobSmart(blob, filename);
 }
 
+/**
+ * Generates and downloads an official printable Site Transfer Letter PDF via downloadBlobSmart.
+ */
+export async function exportTransferLetterPdf(params: {
+  transferNo: string;
+  employeeId: string;
+  employeeName: string;
+  fromLocationType?: string;
+  toLocationType?: string;
+  fromProject: string;
+  toProject: string;
+  fromDepartment: string;
+  toDepartment: string;
+  fromPosition: string;
+  toPosition: string;
+  effectiveDate: string;
+  reason: string;
+  approvedBy: string;
+}) {
+  const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+  const margin = 56;
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(18);
+  doc.text("OVID REAL ESTATE PLC", margin, 74);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  doc.text("Human Resource Management Department — Addis Ababa, Ethiopia", margin, 92);
+  doc.setDrawColor(185, 28, 28);
+  doc.setLineWidth(2);
+  doc.line(margin, 106, pageWidth - margin, 106);
+
+  doc.setFontSize(10);
+  doc.text(`Ref No: ${sanitizePdfAscii(params.transferNo)}`, margin, 134);
+  doc.text(`Effective Date: ${sanitizePdfAscii(params.effectiveDate)}`, pageWidth - margin - 160, 134);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.text("EMPLOYEE SITE TRANSFER ORDER", pageWidth / 2, 180, { align: "center" });
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(11);
+  const intro = doc.splitTextToSize(
+    sanitizePdfAscii(
+      `This is to officially notify that ${params.employeeName} (Employee ID: ${params.employeeId}) is hereby transferred effective ${params.effectiveDate}, in accordance with operational requirements of OVID Real Estate PLC.`
+    ),
+    pageWidth - margin * 2
+  );
+  doc.text(intro, margin, 224);
+
+  doc.setFillColor(248, 250, 252);
+  doc.rect(margin, 272, pageWidth - margin * 2, 120, "F");
+  doc.setDrawColor(203, 213, 225);
+  doc.rect(margin, 272, pageWidth - margin * 2, 120, "S");
+
+  const line = (label: string, value: string, y: number) => {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.text(sanitizePdfAscii(label), margin + 14, y);
+    doc.setFont("helvetica", "normal");
+    doc.text(sanitizePdfAscii(value), margin + 165, y);
+  };
+  line("From Site / Location:", `${params.fromProject}${params.fromLocationType ? ` (${params.fromLocationType})` : ""}`, 296);
+  line("To Site / Location:", `${params.toProject}${params.toLocationType ? ` (${params.toLocationType})` : ""}`, 320);
+  line("Department Change:", `${params.fromDepartment}  ->  ${params.toDepartment}`, 344);
+  line("Position / Trade:", `${params.fromPosition}  ->  ${params.toPosition}`, 368);
+
+  const reasonLines = doc.splitTextToSize(
+    sanitizePdfAscii(`Reason / Justification: ${params.reason || "Operational deployment rebalance"}`),
+    pageWidth - margin * 2
+  );
+  doc.setFontSize(10);
+  doc.text(reasonLines, margin, 424);
+
+  doc.text("Sincerely,", margin, 500);
+  doc.setFont("helvetica", "bold");
+  doc.text(sanitizePdfAscii(params.approvedBy), margin, 544);
+  doc.setFont("helvetica", "normal");
+  doc.text("Authorized HR Management Signature & Stamp", margin, 560);
+
+  const blob = doc.output("blob");
+  const filename = `OVID_Transfer_Letter_${params.transferNo.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
+  return downloadBlobSmart(blob, filename);
+}
+
+/**
+ * Generates and downloads an official printable Promotion Letter PDF via downloadBlobSmart.
+ */
+export async function exportPromotionLetterPdf(params: {
+  refNo: string;
+  employeeId: string;
+  employeeName: string;
+  previousPosition: string;
+  newPosition: string;
+  previousDepartment: string;
+  newDepartment: string;
+  previousSalary?: number;
+  newSalary?: number;
+  effectiveDate: string;
+  notes?: string;
+  approvedBy: string;
+}) {
+  const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+  const margin = 56;
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(18);
+  doc.text("OVID REAL ESTATE PLC", margin, 74);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  doc.text("Human Resource Management Department — Addis Ababa, Ethiopia", margin, 92);
+  doc.setDrawColor(185, 28, 28);
+  doc.setLineWidth(2);
+  doc.line(margin, 106, pageWidth - margin, 106);
+
+  doc.setFontSize(10);
+  doc.text(`Ref No: ${sanitizePdfAscii(params.refNo)}`, margin, 134);
+  doc.text(`Effective Date: ${sanitizePdfAscii(params.effectiveDate)}`, pageWidth - margin - 160, 134);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.text("LETTER OF PROMOTION", pageWidth / 2, 180, { align: "center" });
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(11);
+  const intro = doc.splitTextToSize(
+    sanitizePdfAscii(
+      `Dear ${params.employeeName} (Employee ID: ${params.employeeId}), we are pleased to formally inform you that management has approved your promotion effective ${params.effectiveDate}, in recognition of your dedication, performance, and contribution to OVID Real Estate PLC.`
+    ),
+    pageWidth - margin * 2
+  );
+  doc.text(intro, margin, 224);
+
+  doc.setFillColor(248, 250, 252);
+  doc.rect(margin, 284, pageWidth - margin * 2, 120, "F");
+  doc.setDrawColor(203, 213, 225);
+  doc.rect(margin, 284, pageWidth - margin * 2, 120, "S");
+
+  const line = (label: string, value: string, y: number) => {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.text(sanitizePdfAscii(label), margin + 14, y);
+    doc.setFont("helvetica", "normal");
+    doc.text(sanitizePdfAscii(value), margin + 165, y);
+  };
+  line("Previous Position:", params.previousPosition || "—", 308);
+  line("New Position:", params.newPosition || "—", 332);
+  line("Department:", `${params.previousDepartment}  ->  ${params.newDepartment}`, 356);
+  const salaryText =
+    params.newSalary != null
+      ? `${Number(params.previousSalary || 0).toLocaleString()} ETB  ->  ${Number(params.newSalary).toLocaleString()} ETB`
+      : "Unchanged / As per payroll structure";
+  line("Basic Monthly Salary:", salaryText, 380);
+
+  if (params.notes) {
+    const noteLines = doc.splitTextToSize(sanitizePdfAscii(`Remarks: ${params.notes}`), pageWidth - margin * 2);
+    doc.setFontSize(10);
+    doc.text(noteLines, margin, 434);
+  }
+
+  doc.text("Congratulations and best wishes for continued success.", margin, 488);
+  doc.text("Sincerely,", margin, 520);
+  doc.setFont("helvetica", "bold");
+  doc.text(sanitizePdfAscii(params.approvedBy), margin, 564);
+  doc.setFont("helvetica", "normal");
+  doc.text("Authorized HR Management Signature & Stamp", margin, 580);
+
+  const blob = doc.output("blob");
+  const filename = `OVID_Promotion_Letter_${params.employeeId.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
+  return downloadBlobSmart(blob, filename);
+}
+
 function sanitizePdfAscii(text: string): string {
   return String(text || "").replace(/[^\x20-\x7E]/g, " ");
 }
